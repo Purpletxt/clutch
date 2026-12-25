@@ -77,6 +77,7 @@ namespace Clutch
         {
             StringBuilder b = new StringBuilder();
             Func<AudioSource, string> state = delegate (AudioSource a) { return (a.Running ? "running" : "off") + (a.DeviceName.Length > 0 ? " on " + a.DeviceName : "") + ", level " + a.Level.ToString("0.000") + (a.Error.Length > 0 ? ", error: " + a.Error : ""); };
+            b.AppendLine("Clip key: " + MainForm.HotkeyName() + (Settings.Cur.HoldClip ? ", hold for " + Settings.Cur.HoldSeconds.ToString("0.0#") + " s" : "") + ", " + ClipKey.Describe());
             b.AppendLine("Audio devices: " + AudioDevices.List(0).Count + " outputs, " + AudioDevices.List(1).Count + " inputs");
             b.AppendLine("Desktop audio: " + state(Recorder.Desktop));
             b.AppendLine("Mic: " + state(Recorder.Mic));
@@ -211,7 +212,7 @@ namespace Clutch
         static Card CauseCard(string title, string fix)
         {
             Card c = new Card(); c.Fill = C.Card;
-            Lbl t = new Lbl(title, 10, 5, C.Text), f = new Lbl(fix, 9, 0, C.Sub), i = new Lbl(Glyph.Warning, 12, 3, C.Warn); f.Wraps = true;
+            Lbl t = new Lbl(title, 10, 5, C.Text), f = new Lbl(fix, 9, 0, C.Sub), i = new Lbl(Glyph.Warning, 12, 3, C.Danger); f.Wraps = true;
             c.Controls.Add(t); c.Controls.Add(f); c.Controls.Add(i);
             c.Tag = new Lbl[] { t, f, i };
             return c;

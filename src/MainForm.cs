@@ -20,6 +20,10 @@ namespace Clutch
         public virtual void Relayout() { }
         public virtual void Entered() { }
         public virtual void Leaving() { }
+        public virtual string Heading { get { return ""; } }
+        public virtual string Detail { get { return ""; } }
+        public virtual bool CanGoBack { get { return false; } }
+        public virtual void GoBack() { }
         protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
     }
 
@@ -27,6 +31,7 @@ namespace Clutch
     {
         public readonly TopBar Bar;
         public readonly NavRail Rail;
+        public readonly StatusBar Foot;
         public ClipsPage Clips; public GamesPage GamesP; public ViewerPage Viewer; public TrimPage Trim; public SettingsPage SettingsP; public WelcomePage Welcome;
         Page current;
         public readonly Toast Toast = new Toast();
@@ -47,12 +52,13 @@ namespace Clutch
             Text = "Clutch"; AutoScaleMode = AutoScaleMode.None; BackColor = C.Bg; ForeColor = C.Text;
             Font = Ui.F(10, 0); KeyPreview = true; DoubleBuffered = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(S(1180), S(760)); MinimumSize = new Size(S(880), S(580));
-            iconOn = Ui.MakeIcon(C.Accent, 32); iconOff = Ui.MakeIcon(C.Faint, 32);
+            ClientSize = new Size(S(1180), S(760)); MinimumSize = new Size(S(960), S(660));
+            iconOn = Ui.MakeIcon(true, 32); iconOff = Ui.MakeIcon(false, 32);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { Icon = iconOn; }
 
             Bar = new TopBar(this); Controls.Add(Bar);
             Rail = new NavRail(this); Controls.Add(Rail);
+            Foot = new StatusBar(this); Controls.Add(Foot);
             Clips = new ClipsPage(this); GamesP = new GamesPage(this); Viewer = new ViewerPage(this); Trim = new TrimPage(this); SettingsP = new SettingsPage(this); Welcome = new WelcomePage(this);
             foreach (Page p in new Page[] { Clips, GamesP, Viewer, Trim, SettingsP, Welcome }) { p.Visible = false; Controls.Add(p); }
             Controls.Add(Toast);
@@ -60,7 +66,7 @@ namespace Clutch
             Ui.ScaleChanged += delegate { Font = Ui.F(10, 0); PerformLayout(); foreach (Control c in Controls) { c.PerformLayout(); Page p = c as Page; if (p != null) p.Relayout(); } Invalidate(true); };
 
             Library.Attach(this);
-            Library.Changed += delegate { Clips.Refresh(); if (current == GamesP) GamesP.Refresh(); Rail.Remeasure(); };
+            Library.Changed += delegate { Clips.Refresh(); if (current == GamesP) GamesP.Refresh(); };
             GameIcons.Changed += delegate { Clips.Invalidate(true); GamesP.Invalidate(true); if (current == SettingsP) SettingsP.Reload(); };
             Recorder.Changed += delegate { try { BeginInvoke((MethodInvoker)StatusChanged); } catch { } };
 
@@ -84,13 +90,14 @@ namespace Clutch
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (Bar == null || Rail == null) return;
-            int rw = S(76), th = S(TopBar.Tall);
+            if (Bar == null || Rail == null || Foot == null) return;
+            int rw = S(60), th = S(TopBar.Tall), fh = S(StatusBar.Tall);
             Rail.SetBounds(0, 0, rw, ClientSize.Height);
             Bar.SetBounds(rw, 0, ClientSize.Width - rw, th);
-            foreach (Control c in Controls) if (c is Page) c.SetBounds(rw, th, ClientSize.Width - rw, ClientSize.Height - th);
-            if (Welcome != null) Welcome.SetBounds(0, 0, ClientSize.Width, ClientSize.Height);
-            if (Toast.Visible) Toast.Location = new Point((ClientSize.Width - Toast.Width) / 2, ClientSize.Height - Toast.Height - S(24));
+            Foot.SetBounds(rw, ClientSize.Height - fh, ClientSize.Width - rw, fh);
+            foreach (Control c in Controls) if (c is Page) c.SetBounds(rw, th, ClientSize.Width - rw, ClientSize.Height - th - fh);
+            if (Welcome != null) Welcome.SetBounds(0, th, ClientSize.Width, ClientSize.Height - th);
+            if (Toast.Visible) Toast.Location = new Point((ClientSize.Width - Toast.Width) / 2, ClientSize.Height - Toast.Height - S(16) - fh);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -133,12 +140,13 @@ namespace Clutch
         public void Go(Page p)
         {
             if (current == p) return;
+            if (CapturingHotkey) SettingsP.EndHotkeyCapture();
             bool leftVideo = (current == Viewer || current == Trim) && p != Viewer && p != Trim;
             if (current != null) { current.Leaving(); current.Visible = false; }
             if (leftVideo) TrimSoon();
-            Bar.SetTools(p == Clips ? Clips.Tools : null);
             current = p; p.Visible = true; p.Relayout(); p.Entered(); p.BringToFront();
             Toast.BringToFront();
+            Bar.Search.Visible = p != Welcome;
             Bar.Invalidate();
             Rail.Invalidate();
         }
@@ -159,7 +167,6 @@ namespace Clutch
             if (Ui.HandleDpiChanged(this, ref m)) return;
             if (m.Msg == SingleInstance.ShowMessage && m.Msg != 0) { ShowWindowNow(); return; }
             if (m.Msg == SingleInstance.QuitMessage && m.Msg != 0) { Quit(); return; }
-            if (m.Msg == Native.WM_HOTKEY && m.WParam.ToInt32() == 1) { ClipKeyPressed(); return; }
             if (m.Msg == 0x83 && m.WParam != IntPtr.Zero)
             {
                 int top = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4);
@@ -179,7 +186,7 @@ namespace Clutch
                 return;
             }
             if (m.Msg == 0xA1 && m.WParam.ToInt32() == 9) { m.Result = IntPtr.Zero; return; }
-            if (m.Msg == 0xA2 && m.WParam.ToInt32() == 9) { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; m.Result = IntPtr.Zero; return; }
+            if (m.Msg == 0xA2 && m.WParam.ToInt32() == 9) { ToggleMaximize(); m.Result = IntPtr.Zero; return; }
             if (m.Msg == 0xA0) Bar.SetMaxHot(m.WParam.ToInt32() == 9);
             if (m.Msg == 0x2A2) Bar.SetMaxHot(false);
             base.WndProc(ref m);
@@ -194,7 +201,7 @@ namespace Clutch
             Rectangle mr = Bar.MaxRect; mr.Offset(Bar.Left, Bar.Top);
             if (mr.Contains(p)) return 9;
             if (p.Y < Bar.Bottom && p.X >= Bar.Left) return 2;
-            if (Rail != null && p.X < Rail.Width && p.Y < S(64)) return 2;
+            if (Rail != null && p.X < Rail.Width && p.Y < Bar.Height) return 2;
             return 1;
         }
 
@@ -266,10 +273,10 @@ namespace Clutch
         Rectangle pendingArea = Rectangle.Empty; int pendingSeen, areaPid;
         void Follow(Rectangle? seen, int pid)
         {
-            if (!seen.HasValue || Settings.Cur.CaptureMode != 0 || Recorder.RegionBroken) return;
+            if (!seen.HasValue || Settings.Cur.CaptureMode != 0) return;
+            if (Recorder.RegionBroken) { if (pid == 0 || pid == areaPid) return; Recorder.RegionBroken = false; }
             Rectangle a = seen.Value;
-            if (Near(a, Recorder.Area)) areaPid = pid;
-            if (Near(a, Recorder.Area)) { pendingSeen = 0; return; }
+            if (Near(a, Recorder.Area)) { areaPid = pid; pendingSeen = 0; return; }
             if (Near(a, pendingArea)) pendingSeen++; else { pendingArea = a; pendingSeen = 1; }
             if (pendingSeen < 2) return;
             pendingSeen = 0;
@@ -305,15 +312,15 @@ namespace Clutch
         string discordGame = ""; DateTime discordSince;
         void StatusChanged()
         {
-            Bar.Invalidate();
+            Foot.Invalidate();
             Voice.Sync(this);
             bool rec = Recorder.Now == Recorder.State.Recording;
             if (tray != null && !IsDisposed && !closing)
             {
                 tray.Icon = rec ? iconOn : iconOff;
-                string tip = "Clutch - " + Bar.StatusText();
+                string tip = "Clutch - " + Foot.StatusText();
                 tray.Text = tip.Length > 63 ? tip.Substring(0, 60) + "..." : tip;
-                if (trayToggle != null) { trayToggle.Right = Settings.Cur.Enabled ? "On" : "Off"; trayToggle.RightColor = Settings.Cur.Enabled ? C.Good : C.Faint; }
+                if (trayToggle != null) { trayToggle.Right = Settings.Cur.Enabled ? "On" : "Off"; trayToggle.RightColor = Settings.Cur.Enabled ? C.Text : C.Faint; }
             }
             string g = rec ? Games.Current : "";
             if (g != discordGame) { discordGame = g; discordSince = DateTime.Now; }
@@ -325,7 +332,7 @@ namespace Clutch
         public void ShowStatusMenu(Control c, Point at)
         {
             Settings s = Settings.Cur; ContextMenuStrip m = Menus.Make();
-            ToolStripMenuItem head = new ToolStripMenuItem(Bar.StatusText()); head.Enabled = false; m.Items.Add(head);
+            ToolStripMenuItem head = new ToolStripMenuItem(Foot.StatusText()); head.Enabled = false; m.Items.Add(head);
             m.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem on = new ToolStripMenuItem("Replay buffer on"); on.Checked = s.Enabled; on.Click += delegate { SetEnabled(!s.Enabled); }; m.Items.Add(on);
             ToolStripMenuItem only = new ToolStripMenuItem("Only record while a game is running"); only.Checked = s.GamesOnly;
@@ -333,33 +340,19 @@ namespace Clutch
             m.Items.Add(only);
             m.Items.Add(new ToolStripSeparator());
             Menus.Item(m, "Choose games\u2026", Glyph.Game, delegate { Go(SettingsP); SettingsP.ScrollTo("settings-games"); });
-            m.Show(c, at);
+            m.Show(c, at, ToolStripDropDownDirection.AboveRight);
         }
 
         public void SetEnabled(bool on)
         {
             Settings.Cur.Enabled = on; Settings.Save(); Sync();
-            Bar.SyncToggle();
+            Foot.Invalidate();
         }
 
-        System.Windows.Forms.Timer holdTimer; long holdStart;
-
-        public void ClipKeyPressed()
+        public void ClipKeyTooShort(double secs)
         {
-            if (!Settings.Cur.HoldClip || Settings.Cur.HoldSeconds < 0.05) { SaveClip(); return; }
-            if (holdTimer != null && holdTimer.Enabled) return;
-            holdStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (holdTimer == null)
-            {
-                holdTimer = new System.Windows.Forms.Timer(); holdTimer.Interval = 30;
-                holdTimer.Tick += delegate
-                {
-                    if ((Native.GetAsyncKeyState(Settings.Cur.HotkeyVk) & 0x8000) == 0) { holdTimer.Stop(); return; }
-                    double held = (System.Diagnostics.Stopwatch.GetTimestamp() - holdStart) / (double)System.Diagnostics.Stopwatch.Frequency;
-                    if (held >= Settings.Cur.HoldSeconds) { holdTimer.Stop(); SaveClip(); }
-                };
-            }
-            holdTimer.Start();
+            if (saving || Recorder.Now != Recorder.State.Recording || !Settings.Cur.Overlay) return;
+            SavedOverlay.Pop("Hold " + HotkeyName() + " a little longer", "Let go after " + secs.ToString("0.0#") + " s, hold to clip needs " + Settings.Cur.HoldSeconds.ToString("0.0#") + " s", true, NoticeScreen());
         }
 
         public void SaveClip()
@@ -377,7 +370,7 @@ namespace Clutch
             string game = Games.ForClip();
             int seconds = Settings.Cur.BufferSeconds;
             double held = Math.Min(seconds, Recorder.SecondsHeld);
-            if (Settings.Cur.Overlay) SavedOverlay.Pop("Clipped!", "Clipped " + (game.Length > 0 ? game + "  \u00B7  " : "") + Math.Max(1, Math.Round(held)) + "s", true, screen);
+            if (Settings.Cur.Overlay) SavedOverlay.Clipped(game, Math.Max(1, Math.Round(held)), screen);
             if (Settings.Cur.SaveSound) Sfx.Saved();
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -413,7 +406,7 @@ namespace Clutch
             foreach (Clip c in clips)
             {
                 if (Viewer.Clip == c) { Viewer.Video.Close(); if (current == Viewer) Go(Clips); }
-                if (Trim.Clip == c) { Trim.Video.Close(); if (current == Trim) Go(Clips); }
+                if (Trim.Clip == c) { Trim.Video.Close(); Trim.CloseMixer(); if (current == Trim) Go(Clips); }
                 Library.Delete(c);
             }
             string what = clips.Count == 1 ? "\"" + clips[0].Title + "\"" : clips.Count + " clips";
@@ -455,22 +448,23 @@ namespace Clutch
             string oldTitle = c.Title;
             if (t == null || t.Trim().Length == 0 || t.Trim() == oldTitle) return true;
             t = t.Trim();
-            bool open = Viewer.Clip == c && current == Viewer;
-            double pos = open ? Viewer.Video.Position : 0;
-            if (Viewer.Clip == c) Viewer.Video.Close();
-            string err = Library.Rename(c, t);
-            if (open) { Viewer.Open(c); if (pos > 0.2) Viewer.Video.Position = pos; }
+            string err = MoveClip(c, t);
             if (err != null) { Toast.Show(Glyph.Warning, err, null, null, 5000); return false; }
-            Viewer.Invalidate(true);
-            Toast.Show(Glyph.Rename, "Renamed to \"" + c.Title + "\"", "Undo", delegate
-            {
-                bool o2 = Viewer.Clip == c && current == Viewer;
-                if (Viewer.Clip == c) Viewer.Video.Close();
-                Library.Rename(c, oldTitle);
-                if (o2) Viewer.Open(c);
-                Viewer.Invalidate(true);
-            }, 8000);
+            Toast.Show(Glyph.Rename, "Renamed to \"" + c.Title + "\"", "Undo", delegate { MoveClip(c, oldTitle); }, 8000);
             return true;
+        }
+
+        string MoveClip(Clip c, string title)
+        {
+            bool viewing = Viewer.Clip == c && current == Viewer, trimming = Trim.Clip == c && current == Trim;
+            double pos = viewing ? Viewer.Video.Position : 0;
+            if (Viewer.Clip == c) Viewer.Video.Close();
+            if (Trim.Clip == c) Trim.Video.Close();
+            string err = Library.Rename(c, title);
+            if (viewing) { Viewer.Open(c); if (pos > 0.2) Viewer.Video.Position = pos; }
+            if (trimming) Trim.Video.Open(c.Path, false);
+            Viewer.Invalidate(true);
+            return err;
         }
 
         public void OpenClipsFolder()
@@ -482,9 +476,7 @@ namespace Clutch
         {
             try
             {
-                System.Collections.Specialized.StringCollection sc = new System.Collections.Specialized.StringCollection();
-                foreach (Clip c in clips) sc.Add(c.Path);
-                Clipboard.SetFileDropList(sc);
+                DiscordFit.CopyFiles(clips.ConvertAll<string>(delegate (Clip c) { return c.Path; }));
                 Toast.Show(Glyph.Check, (clips.Count == 1 ? "Copied" : "Copied " + clips.Count + " clips") + ". Paste into Discord with Ctrl+V.", null, null, 3500);
             }
             catch (Exception ex) { Log.Error("Copy clip", ex); }
@@ -553,7 +545,7 @@ namespace Clutch
             {
                 traySave.Right = HotkeyName();
                 bool on = Settings.Cur.Enabled, rec = Recorder.Now == Recorder.State.Recording;
-                trayToggle.Right = !on ? "Off" : rec ? "On" : "Starting"; trayToggle.RightColor = !on ? C.Faint : rec ? C.Good : C.Warn;
+                trayToggle.Right = !on ? "Off" : rec ? "On" : "Starting"; trayToggle.RightColor = !on ? C.Faint : rec ? C.Text : C.Sub;
                 trayGame.Right = Games.Running.Length > 0 ? Games.Running : "None open"; trayGame.RightColor = Games.Running.Length > 0 ? C.Text : C.Faint;
                 Updater.Release r = Updater.Available;
                 trayUpdate.Visible = r != null; if (r != null) trayUpdate.Right = r.Version;
@@ -562,13 +554,10 @@ namespace Clutch
             tray.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowWindowNow(); };
         }
 
-        string lastStatus = "";
         void UiTick()
         {
             if (!Visible || WindowState == FormWindowState.Minimized) return;
-            string st = Bar.StatusText() + "|" + Settings.Cur.BufferSeconds + "|" + Settings.Cur.Fps + "|" + HotkeyName();
-            if (st != lastStatus) { lastStatus = st; Bar.Invalidate(); }
-            Rail.Tick();
+            Foot.Tick();
             if (current == SettingsP) SettingsP.Tick();
         }
 
@@ -601,6 +590,7 @@ namespace Clutch
             if (!quitting && !Program.DevRun && Settings.Cur.CloseToTray && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true; Hide();
+                if (CapturingHotkey) SettingsP.EndHotkeyCapture();
                 FreeMemory();
                 if (current == Viewer) Viewer.Video.Pause();
                 if (current == Trim) Trim.Video.Pause();
@@ -616,7 +606,7 @@ namespace Clutch
             DiscordPresence.Stop();
             ClipKey.Stop(); Voice.Stop();
             Recorder.Stop();
-            Viewer.Video.Close(); Trim.Video.Close();
+            Viewer.Video.Close(); Trim.Video.Close(); Trim.CloseMixer();
             Library.Flush(true);
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
         }
@@ -638,7 +628,6 @@ namespace Clutch
             newsTimer.Tick += delegate
             {
                 newsTimer.Interval = 5 * 60 * 1000;
-                Licence.CheckRevokedAsync(this, delegate { Program.InviteRevoked = true; Quit(); });
                 Announce.CheckAsync(this, ShowAnnouncement);
             };
             newsTimer.Start();
@@ -681,7 +670,7 @@ namespace Clutch
             using (OverlayEditor ed = new OverlayEditor(scr))
             {
                 ed.ShowDialog(this);
-                if (ed.Saved) SavedOverlay.Pop("Clipped!", "This is where it'll show", true, scr);
+                if (ed.Saved) SavedOverlay.Clipped("It'll show here", Settings.Cur.BufferSeconds, scr);
             }
         }
 

@@ -71,7 +71,7 @@ namespace Clutch
             for (int i = 0; i < bars; i++)
             {
                 bool lit = v * bars > i;
-                Color c = !lit ? C.Control : i >= bars - 2 ? C.Accent : i >= bars - 4 ? C.Warn : C.Good;
+                Color c = lit ? C.Text : C.Control;
                 Ui.FillRound(g, new RectangleF(i * (bw + gap), y, bw, h), S(1.5f), c);
             }
         }
@@ -79,11 +79,10 @@ namespace Clutch
 
     class SettingsPage : Page
     {
-        readonly BackdropScroller scroll = new BackdropScroller();
+        readonly Scroller scroll = new Scroller();
         readonly PillTabs tabs = new PillTabs(new[] { "Recording", "Audio", "Games", "Storage", "General" }, new[] { Glyph.Video, Glyph.Volume, Glyph.Game, Glyph.Folder, Glyph.Settings });
-        readonly Lbl pageHead = new Lbl("Settings", 24, 4, C.Text), pageSub = new Lbl("Changes save straight away.", 10.5f, 1, C.Faint);
         static readonly int[] TabFirstCard = { 0, 2, 3, 4, 5 }, TabLastCard = { 1, 2, 3, 4, 6 };
-        readonly BackdropPanel content = new BackdropPanel();
+        readonly Panel content = new Panel();
         readonly List<Card> cards = new List<Card>();
         readonly Dictionary<Card, List<Row>> rows = new Dictionary<Card, List<Row>>();
         readonly Dictionary<Card, Lbl> heads = new Dictionary<Card, Lbl>();
@@ -104,9 +103,8 @@ namespace Clutch
 
         public SettingsPage(MainForm m) : base(m)
         {
-            content.Page = this; scroll.Page = this;
-            pageHead.BackColor = pageSub.BackColor = Color.Transparent;
-            scroll.Controls.Add(content); Controls.Add(scroll); Controls.Add(tabs); Controls.Add(pageHead); Controls.Add(pageSub);
+            content.BackColor = C.Bg;
+            scroll.Controls.Add(content); Controls.Add(scroll); Controls.Add(tabs);
             tabs.Changed += delegate { scroll.AutoScrollPosition = Point.Empty; Relayout(); };
             Settings s = Settings.Cur;
 
@@ -144,13 +142,13 @@ namespace Clutch
             c = NewCard("Video");
             sFps = new Seg(new[] { "30 fps", "60 fps" });
             sFps.Changed += delegate { if (loading) return; s.Fps = sFps.Index == 0 ? 30 : 60; Changed(true); };
-            rFps = AddRow(c, "Frame rate", "60 fps looks smoother. 30 fps halves the work and the file size.", sFps, 200);
+            rFps = AddRow(c, "Frame rate", "60 fps looks smoother. 30 fps halves the work and the file size.", sFps, 200); rFps.Icon = "\uEC4A";
             sQuality = new Seg(new[] { "Low", "Standard", "High" });
             sQuality.Changed += delegate { if (loading) return; s.Quality = sQuality.Index; Changed(true); };
-            AddRow(c, "Quality", "Higher quality means bigger clips and more memory.", sQuality, 300);
+            AddRow(c, "Quality", "Higher quality means bigger clips and more memory.", sQuality, 300).Icon = "\uE9D9";
             sRes = new Seg(new[] { "Native", "1080p", "720p" });
             sRes.Changed += delegate { if (loading) return; s.Resolution = sRes.Index; Changed(true); };
-            rRes = AddRow(c, "Recording resolution", "", sRes, 300);
+            rRes = AddRow(c, "Recording resolution", "", sRes, 300); rRes.Icon = "\uE740";
             dMonitor = new Drop();
             dMonitor.Changed += delegate { if (loading) return; s.Monitor = dMonitor.Index; Changed(true); };
             sCapture = new Seg(new[] { "Game window", "Whole screen" });
@@ -159,7 +157,7 @@ namespace Clutch
             rScreen = AddRow(c, "Screen", "Used with Whole screen, or when no game is open.", dMonitor, 300); rScreen.Icon = Glyph.Monitor;
             dEncoder = new Drop(); dEncoder.Items.AddRange(new[] { "Automatic (recommended)", "NVIDIA NVENC", "AMD AMF", "Intel Quick Sync", "Software (CPU)" });
             dEncoder.Changed += delegate { if (loading) return; s.Encoder = Encoders[dEncoder.Index]; Changed(true); };
-            rEncoder = AddRow(c, "Encoder", "", dEncoder, 300);
+            rEncoder = AddRow(c, "Encoder", "", dEncoder, 300); rEncoder.Icon = "\uE950";
             tAdvanced = new Toggle(); tAdvanced.Changed += delegate { if (loading) return; s.ShowAdvanced = tAdvanced.On; Settings.Save(); ShowAdvanced(); Relayout(); };
             AddRow(c, "Show advanced settings", "Encoder, resolution and screen.", tAdvanced, 60, "Encoder, recording resolution and which screen to record. Most people never need to change these.").Icon = Glyph.Settings;
 
@@ -202,7 +200,7 @@ namespace Clutch
             Row rPath = AddRow(c, "Or paste a location", "Paste any folder path and press Enter.", bUseFolder, 70); rPath.Add2(fFolder, 340);
             bFfmpeg = new Btn("", Glyph.Download, BtnStyle.Standard);
             bFfmpeg.Click += delegate { if (Main.Downloading) Main.CancelDownload(); else Main.StartDownload(); };
-            rFfmpeg = AddRow(c, "FFmpeg", "", bFfmpeg, 170);
+            rFfmpeg = AddRow(c, "FFmpeg", "", bFfmpeg, 170); rFfmpeg.Icon = "\uE74C";
             tClean = new Toggle();
             tClean.Changed += delegate
             {
@@ -219,16 +217,16 @@ namespace Clutch
 
             c = NewCard("General");
             tStartup = new Toggle(); tStartup.Changed += delegate { if (!loading) Settings.StartWithWindows = tStartup.On; };
-            AddRow(c, "Start with Windows", "Opens quietly in the tray when you sign in.", tStartup, 60);
+            AddRow(c, "Start with Windows", "Opens quietly in the tray when you sign in.", tStartup, 60).Icon = "\uE7E8";
             tTray = new Toggle(); tTray.Changed += delegate { if (loading) return; s.CloseToTray = tTray.On; Settings.Save(); };
-            AddRow(c, "Keep running in the tray when closed", "The clip key keeps working.", tTray, 60, "So the clip key keeps working after you close the window.");
+            AddRow(c, "Keep running in the tray when closed", "The clip key keeps working.", tTray, 60, "So the clip key keeps working after you close the window.").Icon = "\uE73F";
             tOverlay = new Toggle(); tOverlay.Changed += delegate { if (loading) return; s.Overlay = tOverlay.On; Settings.Save(); bPosition.Enabled = s.Overlay; };
-            AddRow(c, "Show \"Clipped!\" over the game", "Never appears in your clips.", tOverlay, 60, "A small notice that slides in from the edge of the screen. It never appears in your clips.");
+            AddRow(c, "Show \"Clipped\" over the game", "Never appears in your clips.", tOverlay, 60, "A small notice that slides in from the edge of the screen. It never appears in your clips.").Icon = "\uEA8F";
             bPosition = new Btn("Move on screen", "", BtnStyle.Standard);
             bPosition.Click += delegate { Main.EditNoticePosition(); Tick(); };
-            rPosition = AddRow(c, "Notification position", "", bPosition, 160);
+            rPosition = AddRow(c, "Notification position", "", bPosition, 160); rPosition.Icon = "\uE7C2";
             tSound = new Toggle(); tSound.Changed += delegate { if (loading) return; s.SaveSound = tSound.On; Settings.Save(); };
-            AddRow(c, "Play a sound when a clip is saved", "", tSound, 60);
+            AddRow(c, "Play a sound when a clip is saved", "", tSound, 60).Icon = "\uE767";
             tDiscord = new Toggle(); tDiscord.Changed += delegate { if (loading) return; s.DiscordStatus = tDiscord.On; Settings.Save(); Main.Sync(); };
             AddRow(c, "Show what you're clipping on Discord", "Shows the game in your Discord status.", tDiscord, 60, "Your Discord status shows \"Clipping Roblox with Clutch\" with the game's icon while Clutch records one of your games.").Icon = Glyph.Discord;
             sShare = new Seg(new[] { "10 MB", "50 MB", "500 MB" });
@@ -251,7 +249,7 @@ namespace Clutch
             if (Updater.Configured)
             {
                 tUpdate = new Toggle(); tUpdate.Changed += delegate { if (loading) return; s.AutoUpdate = tUpdate.On; Settings.Save(); };
-                AddRow(c, "Check for updates automatically", "Always asks before installing.", tUpdate, 60, "Clutch quietly checks every few minutes, using almost no data, and asks before installing anything.");
+                AddRow(c, "Check for updates automatically", "Always asks before installing.", tUpdate, 60, "Clutch quietly checks every few minutes, using almost no data, and asks before installing anything.").Icon = "\uE895";
             }
             bReport = new Btn("Create report", "", BtnStyle.Standard);
             bReport.Click += delegate { using (ReportWindow w = new ReportWindow(Report.Build(null), false)) { w.StartPosition = FormStartPosition.CenterParent; w.ShowInTaskbar = false; w.ShowDialog(Main); } };
@@ -361,7 +359,7 @@ namespace Clutch
 
         void Changed(bool restart)
         {
-            Settings.Save(); Tick(); Main.Bar.Invalidate();
+            Settings.Save(); Tick(); Main.Foot.Invalidate();
             if (restart) Main.RestartRecorder();
         }
 
@@ -446,17 +444,16 @@ namespace Clutch
             r.Invalidate(); if (r.Fit() != before) Relayout();
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Draw(e.Graphics, ClientSize, Point.Empty); }
+        public override string Heading { get { return "Settings"; } }
+        public override string Detail { get { return "Saves automatically"; } }
 
         public override void Relayout()
         {
             int sb = SystemInformation.VerticalScrollBarWidth;
             int w = Math.Min(S(860), ClientSize.Width - S(56) - sb);
             int x = Math.Max(S(28), (ClientSize.Width - sb - w) / 2), y = S(8);
-            int hw = Ui.Measure(pageHead.Text, Ui.F(24, 4)).Width + S(4);
-            pageHead.SetBounds(x - S(2), S(10), hw, S(48)); pageSub.SetBounds(pageHead.Right + S(12), S(18), Math.Max(0, w - hw - S(12)), S(40));
-            tabs.SetBounds(x, S(70), w, S(40));
-            scroll.SetBounds(0, S(124), ClientSize.Width, ClientSize.Height - S(124));
+            tabs.SetBounds(x, S(6), w, S(37));
+            scroll.SetBounds(0, S(58), ClientSize.Width, ClientSize.Height - S(58));
             for (int ci = 0; ci < cards.Count; ci++)
             {
                 Card c = cards[ci];
@@ -527,19 +524,23 @@ namespace Clutch
             Main.Focus();
         }
 
+        public void EndHotkeyCapture()
+        {
+            Main.CapturingHotkey = false; Main.RegisterHotkey();
+            bHotkey.On = false; bHotkey.Text = MainForm.HotkeyName(); bHotkey.Invalidate();
+        }
+
         public void HotkeyKey(KeyEventArgs e)
         {
             Keys k = e.KeyCode;
             if (k == Keys.ControlKey || k == Keys.ShiftKey || k == Keys.Menu || k == Keys.LWin || k == Keys.RWin) return;
-            Main.CapturingHotkey = false; bHotkey.On = false;
             if (k != Keys.Escape)
             {
                 int mods = (e.Alt ? 1 : 0) | (e.Control ? 2 : 0) | (e.Shift ? 4 : 0);
                 Settings.Cur.HotkeyVk = (int)k; Settings.Cur.HotkeyMods = mods; Settings.Save();
             }
-            Main.RegisterHotkey();
-            bHotkey.Text = MainForm.HotkeyName(); bHotkey.Invalidate();
-            Main.Bar.PerformLayout(); Main.Bar.Invalidate();
+            EndHotkeyCapture();
+            Main.Foot.Invalidate();
             Main.Welcome.Invalidate(true);
         }
 

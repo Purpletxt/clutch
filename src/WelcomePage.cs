@@ -60,12 +60,12 @@ namespace Clutch
             download.Visible = step == 0 && !FFmpeg.Ready && !Main.Downloading;
             download.Height = bh; download.Width = download.PreferredWidth() + S(8); download.Location = new Point(box.X + S(32), box.Y + S(262));
             changeKey.Visible = length.Visible = step == 1;
-            changeKey.Height = S(34); changeKey.Width = changeKey.PreferredWidth() + S(6); changeKey.Location = new Point(box.X + S(170), box.Y + S(176));
-            length.SetBounds(box.X + S(32), box.Y + S(268), S(320), S(36));
+            changeKey.Height = S(34); changeKey.Width = changeKey.PreferredWidth() + S(6); changeKey.Location = new Point(box.X + S(170), box.Y + S(186));
+            length.SetBounds(box.X + S(32), box.Y + S(272), S(320), S(36));
             gamesOnly.Visible = addGame.Visible = step == 2;
-            gamesOnly.SetBounds(box.Right - S(32) - S(52), box.Y + S(176), S(52), S(30));
+            gamesOnly.SetBounds(box.Right - S(32) - S(52), box.Y + S(186), S(52), S(30));
             addGame.Height = S(36); addGame.Width = addGame.PreferredWidth() + S(8); addGame.Location = new Point(box.X + S(32), box.Y + S(236));
-            voiceOn.Visible = step == 3; voiceOn.SetBounds(box.Right - S(32) - S(52), box.Y + S(176), S(52), S(30));
+            voiceOn.Visible = step == 3; voiceOn.SetBounds(box.Right - S(32) - S(52), box.Y + S(186), S(52), S(30));
             getVoice.Visible = step == 3 && !VoiceAddon.Ready && !VoiceAddon.Downloading;
             getVoice.Height = S(36); getVoice.Width = getVoice.PreferredWidth() + S(8); getVoice.Location = new Point(box.X + S(32), box.Y + S(282));
         }
@@ -74,8 +74,8 @@ namespace Clutch
         {
             base.OnPaint(e);
             Graphics g = e.Graphics; Ui.Prep(g);
-            Ui.FillRound(g, box, S(18), C.Card);
-            Ui.StrokeRound(g, new RectangleF(box.X + 0.5f, box.Y + 0.5f, box.Width - 1, box.Height - 1), S(18), C.Stroke, 1);
+            Ui.FillRound(g, box, Ui.R, C.Card);
+            Ui.StrokeRound(g, new RectangleF(box.X + 0.5f, box.Y + 0.5f, box.Width - 1, box.Height - 1), Ui.R, C.Stroke, 1);
             int x = box.X + S(32), tw = box.Width - S(64);
             Ui.DrawLogo(g, new Rectangle(x, box.Y + S(30), S(44), S(44)));
             string[] titles = { "Welcome to Clutch", "Your clip key", "Record only while gaming?", "Clip with your voice?" };
@@ -86,7 +86,7 @@ namespace Clutch
                     Ui.F(10.5f, 0), new Rectangle(x, box.Y + S(134), tw, S(70)), C.Sub);
                 string ff = FFmpeg.Ready ? "\u2714  FFmpeg is ready." : Main.Downloading ? "Downloading FFmpeg\u2026 " + Main.DownloadPercent + "%" : Main.DownloadError.Length > 0 ? Main.DownloadError
                           : "Clutch records with FFmpeg, a free GPLv3 video tool (about 90 MB from gyan.dev, checked against a fingerprint built into Clutch).";
-                Ui.Wrap(g, ff, Ui.F(10, FFmpeg.Ready ? 1 : 0), new Rectangle(x, box.Y + S(206), tw, S(50)), FFmpeg.Ready ? C.Good : C.Text);
+                Ui.Wrap(g, ff, Ui.F(10, FFmpeg.Ready ? 1 : 0), new Rectangle(x, box.Y + S(206), tw, S(50)), FFmpeg.Ready ? C.Text : C.Text);
                 if (Main.Downloading)
                 {
                     RectangleF bar = new RectangleF(x, box.Y + S(270), tw, S(6));
@@ -98,18 +98,17 @@ namespace Clutch
             {
                 Ui.Wrap(g, "Press it in any game to save what just happened. The game still gets the key too.", Ui.F(10.5f, 0), new Rectangle(x, box.Y + S(134), tw, S(40)), C.Sub);
                 string key = Main.CapturingHotkey ? "Press a key\u2026" : MainForm.HotkeyName();
-                Font kf = Ui.F(14, 4); Rectangle cap = new Rectangle(x, box.Y + S(176), Math.Max(S(120), Ui.Measure(key, kf).Width + S(32)), S(44));
-                Ui.FillRound(g, cap, S(10), C.ControlHi);
-                Ui.FillRound(g, new Rectangle(cap.X, cap.Bottom - S(5), cap.Width, S(5)), S(3), C.Stroke);
-                Ui.TextCenter(g, key, kf, new Rectangle(cap.X, cap.Y, cap.Width, cap.Height - S(4)), Main.CapturingHotkey ? C.AccentHi : C.Text);
+                Font kf = Ui.F(14, 4); Rectangle cap = new Rectangle(x, box.Y + S(186), Math.Max(S(120), Ui.Measure(key, kf).Width + S(32)), S(44));
+                Ui.FillRound(g, cap, Ui.R, C.Control);
+                Ui.TextCenter(g, key, kf, new Rectangle(cap.X, cap.Y, cap.Width, cap.Height), Main.CapturingHotkey ? C.AccentHi : C.Text);
                 if (changeKey.Left < cap.Right + S(12)) changeKey.Left = cap.Right + S(12);
-                Ui.TextLeft(g, "How much to save", Ui.F(10, 1), new Rectangle(x, box.Y + S(240), tw, S(22)), C.Text);
+                Ui.TextLeft(g, "How much to save", Ui.F(10, 1), new Rectangle(x, box.Y + S(244), tw, S(22)), C.Text);
             }
             else if (step == 2)
             {
                 Ui.Wrap(g, "Clutch can wait in the tray and start recording only when one of your games opens. Otherwise it records whenever it's running.",
                     Ui.F(10.5f, 0), new Rectangle(x, box.Y + S(134), tw, S(44)), C.Sub);
-                Ui.TextLeft(g, "Only record while a game is running", Ui.F(10.5f, 1), new Rectangle(x, box.Y + S(176), tw - S(70), S(30)), C.Text);
+                Ui.TextLeft(g, "Only record while a game is running", Ui.F(10.5f, 1), new Rectangle(x, box.Y + S(186), tw - S(70), S(30)), C.Text);
                 List<string> names = new List<string>();
                 foreach (GameEntry ge in Settings.Cur.Games) names.Add(ge.Name.Length > 0 ? ge.Name : ge.Exe);
                 string list = names.Count == 0 ? "Open a game, then add it here. You can change this any time in Settings." : "Your games: " + string.Join(", ", names.ToArray());
@@ -119,10 +118,10 @@ namespace Clutch
             {
                 Ui.Wrap(g, "Say \u201CClutch, clip that\u201D to save a clip without touching your keyboard. It\u2019s off unless you switch it on, and nothing you say ever leaves your PC.",
                     Ui.F(10.5f, 0), new Rectangle(x, box.Y + S(134), tw, S(44)), C.Sub);
-                Ui.TextLeft(g, "Voice clips", Ui.F(10.5f, 1), new Rectangle(x, box.Y + S(176), tw - S(70), S(30)), C.Text);
+                Ui.TextLeft(g, "Voice clips", Ui.F(10.5f, 1), new Rectangle(x, box.Y + S(186), tw - S(70), S(30)), C.Text);
                 Ui.Wrap(g, "Windows\u2019 built-in speech recognition may not hear you properly in loud games or with some accents. The optional voice add-on is more accurate. You can also get it later in Settings.",
-                    Ui.F(9.5f, 0), new Rectangle(x, box.Y + S(214), tw, S(60)), C.Faint);
-                if (VoiceAddon.Ready) Ui.TextLeft(g, "\u2714  Voice add-on installed.", Ui.F(10, 1), new Rectangle(x, box.Y + S(282), tw, S(36)), C.Good);
+                    Ui.F(9.5f, 0), new Rectangle(x, box.Y + S(222), tw, S(60)), C.Faint);
+                if (VoiceAddon.Ready) Ui.TextLeft(g, "\u2714  Voice add-on installed.", Ui.F(10, 1), new Rectangle(x, box.Y + S(282), tw, S(36)), C.Text);
                 else if (VoiceAddon.Downloading)
                 {
                     Ui.TextLeft(g, "Downloading the voice add-on\u2026 " + VoiceAddon.Percent + "%", Ui.F(10, 0), new Rectangle(x, box.Y + S(278), tw, S(26)), C.Text);
@@ -130,7 +129,7 @@ namespace Clutch
                     Ui.FillRound(g, bar, S(3), C.Control);
                     Ui.FillAccent(g, new RectangleF(bar.X, bar.Y, Math.Max(S(6), bar.Width * VoiceAddon.Percent / 100f), bar.Height), S(3), 0, 255);
                 }
-                else if (VoiceAddon.Error.Length > 0) Ui.Wrap(g, VoiceAddon.Error, Ui.F(9, 0), new Rectangle(getVoice.Right + S(12) - box.X + box.X, box.Y + S(282), box.Right - S(32) - getVoice.Right - S(12), S(40)), C.Warn);
+                else if (VoiceAddon.Error.Length > 0) Ui.Wrap(g, VoiceAddon.Error, Ui.F(9, 0), new Rectangle(getVoice.Right + S(12) - box.X + box.X, box.Y + S(282), box.Right - S(32) - getVoice.Right - S(12), S(40)), C.Danger);
             }
             int dx = box.X + box.Width / 2 - S(32);
             for (int i = 0; i < 4; i++)

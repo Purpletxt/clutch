@@ -14,6 +14,8 @@ namespace Clutch
     {
         class Info { public string Icon = "", AppId = "", Cover = "", Steam = "", Xbox = ""; public bool Complete; }
         static Dictionary<string, Info> map;
+        static readonly Dictionary<string, DateTime> attempts = new Dictionary<string, DateTime>();
+        [ThreadStatic] static bool offline;
         static bool fetching; static DateTime lastFetch = DateTime.MinValue;
         static readonly object sync = new object();
         static string FilePath { get { return Path.Combine(Paths.Local, "discord-art.txt"); } }
@@ -123,25 +125,27 @@ namespace Clutch
         public static string BannerFile(string exe, out bool tried)
         {
             string f = Path.Combine(BannerDir, Safe(exe) + ".jpg");
-            tried = File.Exists(f) || File.Exists(Path.ChangeExtension(f, ".none"));
+            DateTime at; lock (sync) tried = attempts.TryGetValue(f, out at) && (DateTime.Now - at).TotalMinutes < 30;
+            tried |= File.Exists(f) || File.Exists(Path.ChangeExtension(f, ".none"));
             return File.Exists(f) ? f : null;
         }
 
         public static void FetchBanner(string exe)
         {
-            Directory.CreateDirectory(BannerDir);
             string f = Path.Combine(BannerDir, Safe(exe) + ".jpg");
-            Info i = Get(exe, true);
-            Bitmap art = null; bool soften = false;
+            lock (sync) attempts[f] = DateTime.Now;
+            Bitmap art = null; bool soften = false; offline = false;
             try
             {
+                Directory.CreateDirectory(BannerDir);
+                Info i = Get(exe, true);
                 if (i != null && i.Steam.Length > 0)
                     art = Download("https://cdn.cloudflare.steamstatic.com/steam/apps/" + i.Steam + "/library_hero.jpg")
                        ?? Download("https://cdn.cloudflare.steamstatic.com/steam/apps/" + i.Steam + "/header.jpg");
                 if (art == null && i != null && i.Xbox.Length > 0) art = Download(StoreHero(i.Xbox));
                 if (art == null && i != null && i.Cover.Length > 0 && i.AppId.Length > 0)
                 { art = Download("https://cdn.discordapp.com/app-icons/" + i.AppId + "/" + i.Cover + ".jpg?size=512"); soften = art != null; }
-                if (art == null) { File.WriteAllText(Path.ChangeExtension(f, ".none"), ""); return; }
+                if (art == null) { if (i != null && i.Complete && !offline) File.WriteAllText(Path.ChangeExtension(f, ".none"), ""); return; }
                 using (Bitmap small = Shrink(art, 720, 300, soften)) SaveJpeg(small, f, 82);
             }
             catch (Exception ex) { Log.Info("Game banner", exe + ": " + ex.Message); }
@@ -159,15 +163,17 @@ namespace Clutch
                     if (m.Success) return "https:" + m.Groups[1].Value + "?w=720&h=405&q=80&format=jpg";
                 }
             }
-            catch { }
+            catch (Exception ex) { NoteOffline(ex); }
             return null;
         }
+
+        static void NoteOffline(Exception ex) { WebException w = ex as WebException; if (w != null && w.Response == null) offline = true; }
 
         static Bitmap Download(string url)
         {
             if (url == null) return null;
             try { using (WebClient wc = Client()) using (MemoryStream ms = new MemoryStream(wc.DownloadData(url))) using (Bitmap b = new Bitmap(ms)) return new Bitmap(b); }
-            catch { return null; }
+            catch (Exception ex) { NoteOffline(ex); return null; }
         }
 
         static Bitmap Shrink(Bitmap src, int w, int h, bool soften)

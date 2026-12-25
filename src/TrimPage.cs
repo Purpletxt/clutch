@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -13,9 +12,9 @@ namespace Clutch
     {
         public Clip Clip;
         public readonly VideoView Video = new VideoView();
-        readonly Btn back = new Btn("Back", Glyph.Back, BtnStyle.Subtle), play = new Btn("", Glyph.Play, BtnStyle.Accent);
+        readonly Btn play = new Btn("", Glyph.Play, BtnStyle.Accent);
         readonly Btn setIn = new Btn("Set start", "\uE892", BtnStyle.Standard), setOut = new Btn("Set end", "\uE893", BtnStyle.Standard), reset = new Btn("", Glyph.Undo, BtnStyle.Subtle);
-        readonly Lbl title = new Lbl("Trim & export", 16, 4, C.Text), clipName = new Lbl("", 10, 0, C.Sub), time = new Lbl("", 10, 5, C.Text), range = new Lbl("", 9.5f, 1, C.Sub);
+        readonly Lbl time = new Lbl("", 10, 5, C.Text), range = new Lbl("", 9.5f, 1, C.Sub);
         readonly Timeline line = new Timeline();
         readonly Card frame = new Card(), bar = new Card(), side = new Card();
         readonly Lbl hSize = new Lbl("Size", 11, 4, C.Text), hFormat = new Lbl("Format", 11, 4, C.Text), hAudio = new Lbl("Audio", 11, 4, C.Text), hName = new Lbl("File name", 11, 4, C.Text);
@@ -24,12 +23,15 @@ namespace Clutch
         readonly Lbl audioNote = new Lbl("", 8.5f, 0, C.Faint), note = new Lbl("", 8.5f, 0, C.Faint), status = new Lbl("", 9, 0, C.Sub);
         readonly Slider gameVol = new Slider(), micVol = new Slider(), otherVol = new Slider(), cropPos = new Slider();
         readonly Btn muteGame = new Btn("", Glyph.Volume, BtnStyle.Subtle), muteMic = new Btn("", Glyph.Volume, BtnStyle.Subtle), muteOther = new Btn("", Glyph.Volume, BtnStyle.Subtle);
+        readonly LevelBar gameLevel = new LevelBar(), micLevel = new LevelBar(), otherLevel = new LevelBar();
+        const double MixLimit = 20 * 60;
+        Mixer mixer;
         int gameBefore = 100, micBefore = 100, otherBefore = 100;
         readonly Field name = new Field();
         readonly Btn export = new Btn("Export", Glyph.Save, BtnStyle.Accent), copy = new Btn("Copy file", Glyph.Copy, BtnStyle.Standard), show = new Btn("Show", Glyph.Folder, BtnStyle.Standard);
         readonly ShadeBar shadeL = new ShadeBar(false), shadeR = new ShadeBar(true);
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        List<string> tracks = new List<string>(); List<double> keyframes = new List<double>();
+        List<string> tracks = new List<string>(); List<double> keyframes; bool tracksKnown;
         bool exporting; double exportProgress; string lastExport = "";
         static readonly int[] Sizes = { 0, 10, 50, 500 };
         int loadId;
@@ -38,12 +40,11 @@ namespace Clutch
 
         public TrimPage(MainForm m) : base(m)
         {
-            back.Click += delegate { if (Clip != null && Main.Viewer.Clip == Clip) Main.Go(Main.Viewer); else Main.Go(Main.Clips); };
-            play.IconPt = 12; play.Round = true;
+            play.IconPt = 12;
             play.Click += delegate { if (!Video.Playing && (Video.Position >= line.Out - 0.05 || Video.Position < line.In - 0.05)) Video.Position = line.In; Video.TogglePlay(); };
             setIn.Click += delegate { line.In = Math.Max(0, Math.Min(Video.Position, line.Out - 0.5)); RangeChanged(); };
             setOut.Click += delegate { line.Out = Math.Min(line.Length, Math.Max(Video.Position, line.In + 0.5)); RangeChanged(); };
-            setIn.Round = setOut.Round = true; setIn.IconPt = setOut.IconPt = 9; setIn.TextPt = setOut.TextPt = 9.5f; setIn.Weight = setOut.Weight = 4;
+            setIn.IconPt = setOut.IconPt = 9; setIn.TextPt = setOut.TextPt = 9.5f; setIn.Weight = setOut.Weight = 4;
             reset.IconPt = 11; reset.Tip = "Reset to the whole clip";
             reset.Click += delegate { line.In = 0; line.Out = line.Length; RangeChanged(); };
             line.TrimMode = true;
@@ -51,13 +52,13 @@ namespace Clutch
             line.RangeChanged += RangeChanged;
             frame.Fill = Color.Black; frame.Controls.Add(Video);
 
-            size.Add(Glyph.Film, "Original", "Instant, no quality loss");
+            size.Add(Glyph.Film, "Original", "Lossless");
             size.Add(Glyph.Discord, "10 MB", "Discord");
             size.Add(Glyph.Discord, "50 MB", "Nitro Basic");
             size.Add(Glyph.Discord, "500 MB", "Nitro");
             size.Changed += delegate { UpdateNotes(); };
             format.Add(Glyph.Monitor, "Landscape", "As recorded");
-            format.Add("\uE8EA", "Vertical", "TikTok, Shorts, Reels");
+            format.Add("\uE8EA", "Vertical", "TikTok, Reels");
             format.Changed += delegate { UpdateNotes(); Shade(); };
 
             gameVol.Max = 200; gameVol.Value = 100; micVol.Max = 200; micVol.Value = 100; otherVol.Max = 200; otherVol.Value = 100;
@@ -73,27 +74,30 @@ namespace Clutch
             copy.Click += delegate { CopyExport(); };
             show.Click += delegate { if (File.Exists(lastExport)) try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + lastExport + "\""); } catch { } };
             audioNote.Wraps = true; note.Wraps = true; status.Wraps = true;
-            foreach (Control c in new Control[] { hSize, size, hFormat, format, lPos, cropPos, hAudio, lGame, gameVol, muteGame, lMic, micVol, muteMic, lOther, otherVol, muteOther, audioNote, hName, name, note, export, status, copy, show }) side.Controls.Add(c);
+            foreach (Control c in new Control[] { hSize, size, hFormat, format, lPos, cropPos, hAudio, lGame, gameVol, muteGame, lMic, micVol, muteMic, lOther, otherVol, muteOther, gameLevel, micLevel, otherLevel, audioNote, hName, name, note, export, status, copy, show }) side.Controls.Add(c);
             foreach (Control c in new Control[] { line, play, time, range, setIn, setOut, reset }) bar.Controls.Add(c);
-            foreach (Control c in new Control[] { back, title, clipName, frame, bar, side }) Controls.Add(c);
+            foreach (Control c in new Control[] { frame, bar, side }) Controls.Add(c);
             foreach (Control c in side.Controls) c.BackColor = C.Card;
             foreach (Control c in bar.Controls) c.BackColor = C.Card;
-            timer.Interval = 50; timer.Tick += delegate { Tick(); };
+            timer.Interval = 33; timer.Tick += delegate { Tick(); };
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Draw(e.Graphics, ClientSize, Point.Empty); }
+        public override string Heading { get { return "Trim"; } }
+        public override string Detail { get { return Clip != null ? Clip.Title : ""; } }
+        public override bool CanGoBack { get { return true; } }
+        public override void GoBack() { if (Clip != null && Main.Viewer.Clip == Clip) Main.Go(Main.Viewer); else Main.Go(Main.Clips); }
 
         public void Open(Clip c)
         {
-            Clip = c; loadId++;
-            clipName.Text = c.Title;
+            Clip = c; loadId++; CloseMixer(); Main.Bar.Invalidate();
             line.Length = Math.Max(0.5, c.Duration); line.In = 0; line.Out = line.Length; line.Position = 0;
             List<Bitmap> old = line.Strip; line.Strip = new List<Bitmap>();
             foreach (Bitmap b in old) if (b != null) b.Dispose();
-            tracks = new List<string>(); keyframes = new List<double>();
+            tracks = new List<string>(); tracksKnown = false; keyframes = null;
             name.Box.Text = c.Title + " (trim)";
             size.Index = 0; format.Index = 0; gameVol.Value = 100; micVol.Value = 100; otherVol.Value = 100; SyncMute();
             status.Text = ""; lastExport = ""; copy.Visible = show.Visible = false; export.Progress = -1;
+            Video.Silent = FFmpeg.Ready && c.Duration <= MixLimit;
             Video.Open(c.Path, false);
 #if DEV
             if (Program.Demo) { line.Strip = Demo.Strip(); tracks = new List<string>(new[] { "Game + Mic", "Game only", "Mic", "Other apps" }); line.In = 4.2; line.Out = Math.Min(line.Length, 41.6); line.Position = 12; }
@@ -111,7 +115,46 @@ namespace Clutch
         void LoadTracks(string path, int id)
         {
             List<string> t = FFmpeg.AudioTracks(path);
-            Post(delegate { if (id == loadId) { tracks = t; UpdateNotes(); } });
+            Post(delegate { if (id == loadId) { tracks = t; tracksKnown = true; UpdateNotes(); } });
+            LoadMixer(path, t, id);
+            List<double> k = Keyframes(path);
+            Post(delegate { if (id == loadId) keyframes = k; });
+        }
+
+        void LoadMixer(string path, List<string> t, int id)
+        {
+            if (!Video.Silent) return;
+            Mixer m = t.Count > 0 ? Mixer.Load(path, Sources(t)) : null;
+            if (!IsHandleCreated) { if (m != null) m.Dispose(); return; }
+            Post(delegate
+            {
+                if (id != loadId || IsDisposed) { if (m != null) m.Dispose(); return; }
+                mixer = m; PushGains();
+                if (m == null && t.Count > 0) Video.Reload(false);
+            });
+        }
+
+        public void CloseMixer()
+        {
+            Mixer m = mixer; mixer = null;
+            if (m != null) m.Dispose();
+        }
+
+        void PushGains()
+        {
+            if (mixer == null) return;
+            mixer.SetGain(0, gameVol.Value / 100f); mixer.SetGain(1, micVol.Value / 100f); mixer.SetGain(2, otherVol.Value / 100f);
+        }
+
+        static int[] Sources(List<string> tr)
+        {
+            int[] s = { Track(tr, "Game only", "Game"), Track(tr, "Mic"), Track(tr, "Other apps") };
+            if (s[0] < 0 && s[1] < 0 && s[2] < 0 && tr.Count > 0) s[0] = 0;
+            return s;
+        }
+
+        static List<double> Keyframes(string path)
+        {
             List<double> k = new List<double>();
             FFmpeg.Result r = FFmpeg.Run(FFmpeg.ProbeExe, "-v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 " + FFmpeg.Q(path), 20000, null);
             foreach (string l in r.Out.Split('\n'))
@@ -120,7 +163,7 @@ namespace Clutch
                 if (p.Length >= 2 && p[1].StartsWith("K") && double.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out v)) k.Add(v);
             }
             k.Sort();
-            Post(delegate { if (id == loadId) keyframes = k; });
+            return k;
         }
 
         void LoadStrip(string path, double dur, int n, int id)
@@ -145,7 +188,8 @@ namespace Clutch
         void CopyExport()
         {
             if (!File.Exists(lastExport)) return;
-            StringCollection sc = new StringCollection(); sc.Add(lastExport); Clipboard.SetFileDropList(sc);
+            try { DiscordFit.CopyFiles(new List<string> { lastExport }); }
+            catch (Exception ex) { Log.Error("Copy export", ex); return; }
             Main.Toast.Show(Glyph.Check, "Copied. Paste it into Discord with Ctrl+V.", null, null, 3500);
         }
 
@@ -167,6 +211,7 @@ namespace Clutch
                 string i = (b == muteGame ? gameVol : b == muteMic ? micVol : otherVol).Value == 0 ? Glyph.Mute : Glyph.Volume;
                 if (b.Icon != i) { b.Icon = i; b.Invalidate(); }
             }
+            PushGains();
         }
 
         double KeepWidth { get { double ar = Video.Aspect > 0 ? Video.Aspect : 16 / 9.0; return Math.Min(1, (9 / 16.0) / ar); } }
@@ -192,7 +237,8 @@ namespace Clutch
         {
             lMic.Visible = micVol.Visible = muteMic.Visible = HasMic;
             lOther.Visible = otherVol.Visible = muteOther.Visible = HasOther;
-            muteGame.Visible = tracks.Count > 0;
+            muteGame.Visible = gameLevel.Visible = tracks.Count > 0;
+            micLevel.Visible = HasMic; otherLevel.Visible = HasOther;
             lGame.Text = HasOther ? "Game" : Separate ? "Desktop" : "Volume";
             if (tracks.Count == 0) audioNote.Text = Program.Demo ? "" : "This clip has no audio.";
             else if (!Separate) audioNote.Text = "One audio track.";
@@ -238,7 +284,7 @@ namespace Clutch
                 case Keys.Right: Video.Position = Math.Min(line.Length, Video.Position + 1); return true;
                 case Keys.Home: Video.Position = line.In; return true;
                 case Keys.End: Video.Position = line.Out; return true;
-                case Keys.Escape: back.PerformClick(); return true;
+                case Keys.Escape: GoBack(); return true;
             }
             return false;
         }
@@ -257,20 +303,15 @@ namespace Clutch
 
         public override void Relayout()
         {
-            int pad = S(24), w = ClientSize.Width, h = ClientSize.Height, sw = S(300);
-            back.SetBounds(pad - S(10), S(8), S(84), S(34));
-            int tw = Ui.Measure(title.Text, Ui.F(14, 4)).Width + S(6);
-            title.Pt = 14; title.SetBounds(back.Right + S(10), S(8), tw, S(34));
-            clipName.SetBounds(title.Right + S(10), S(9), Math.Max(0, w - pad - sw - S(20) - title.Right - S(10)), S(32));
-            int top = S(52), left = pad, right = w - pad - sw - S(16);
+            int pad = S(20), w = ClientSize.Width, h = ClientSize.Height, sw = S(300);
+            int top = S(4), left = pad, right = w - pad - sw - S(16);
             int barH = S(146), vw = right - left, vh = h - top - barH - S(12) - S(16);
             double ar = Video.Aspect > 0 ? Video.Aspect : VideoView.DefaultAspect(); shownAspect = ar;
             int fw = Math.Min(vw, (int)(vh * ar)), fh = (int)(fw / ar);
-            int spare = vh - fh;
-            frame.SetBounds(left + (vw - fw) / 2, top + spare / 3, fw, fh);
-            Video.SetBounds(S(3), S(3), fw - S(6), fh - S(6));
+            frame.SetBounds(left, top, vw, vh);
+            Video.SetBounds((vw - fw) / 2 + S(4), (vh - fh) / 2 + S(4), fw - S(8), fh - S(8));
 
-            bar.SetBounds(left, Math.Min(h - S(16) - barH, frame.Bottom + S(12)), vw, barH);
+            bar.SetBounds(left, frame.Bottom + S(12), vw, barH);
             int bw = bar.Width, bx = S(14);
             line.SetBounds(bx - S(8), S(8), bw - bx * 2 + S(16), S(88));
             int ry = S(100), rh = S(38);
@@ -282,42 +323,60 @@ namespace Clutch
             range.SetBounds(time.Right + S(8), ry, Math.Max(0, setIn.Left - time.Right - S(16)), rh); range.Center = true;
 
             side.SetBounds(w - pad - sw, top, sw, h - top - S(16));
-            if (!LayoutSide(false)) LayoutSide(true);
+            for (int level = 0; level < 3; level++) if (LayoutSide(level)) break;
             Shade();
         }
 
-        bool LayoutSide(bool compact)
+        void AudioRow(Lbl label, Slider slider, Btn mute, LevelBar level, int x, int cw, int mw, ref int y)
         {
-            int x = S(18), cw = side.Width - S(36), y = S(16), gap = compact ? S(12) : S(18);
+            int sx = x + S(92), sw = cw - S(92) - mw;
+            label.SetBounds(x, y, S(90), S(28)); slider.SetBounds(sx, y, sw, S(28)); mute.SetBounds(x + cw - S(30), y, S(30), S(28));
+            level.SetBounds(sx + S(8), y + S(29), sw - S(72), S(4)); y += S(38);
+        }
+
+        bool LayoutSide(int level)
+        {
+            bool compact = level > 0, tight = level > 1;
+            hSize.Visible = hFormat.Visible = hAudio.Visible = hName.Visible = !tight;
+            int x = S(18), cw = side.Width - S(36), y = S(16), gap = tight ? S(8) : compact ? S(12) : S(18), head = tight ? 0 : S(30), eh = tight ? S(40) : S(46);
             size.ShowSub = format.ShowSub = !compact;
-            hSize.SetBounds(x, y, cw, S(24)); y += S(30);
+            hSize.SetBounds(x, y, cw, S(24)); y += head;
             size.SetBounds(x, y, cw, size.Needed); y += size.Needed + gap;
-            hFormat.SetBounds(x, y, cw, S(24)); y += S(30);
+            hFormat.SetBounds(x, y, cw, S(24)); y += head;
             format.SetBounds(x, y, cw, format.Needed); y += format.Needed + S(6);
             lPos.Visible = cropPos.Visible = Vertical;
             if (Vertical) { lPos.SetBounds(x, y, S(80), S(30)); cropPos.SetBounds(x + S(84), y, cw - S(84), S(30)); y += S(34); }
             y += gap - S(6);
-            hAudio.SetBounds(x, y, cw, S(24)); y += S(30);
+            hAudio.SetBounds(x, y, cw, S(24)); y += head;
             int mw = S(32);
-            lGame.SetBounds(x, y, S(90), S(30)); gameVol.SetBounds(x + S(92), y, cw - S(92) - mw, S(30)); muteGame.SetBounds(x + cw - S(30), y, S(30), S(30)); y += S(34);
-            if (micVol.Visible) { lMic.SetBounds(x, y, S(90), S(30)); micVol.SetBounds(x + S(92), y, cw - S(92) - mw, S(30)); muteMic.SetBounds(x + cw - S(30), y, S(30), S(30)); y += S(34); }
-            if (otherVol.Visible) { lOther.SetBounds(x, y, S(90), S(30)); otherVol.SetBounds(x + S(92), y, cw - S(92) - mw, S(30)); muteOther.SetBounds(x + cw - S(30), y, S(30), S(30)); y += S(34); }
+            AudioRow(lGame, gameVol, muteGame, gameLevel, x, cw, mw, ref y);
+            if (HasMic) AudioRow(lMic, micVol, muteMic, micLevel, x, cw, mw, ref y);
+            if (HasOther) AudioRow(lOther, otherVol, muteOther, otherLevel, x, cw, mw, ref y);
             audioNote.Visible = !compact && audioNote.Text.Length > 0;
             if (audioNote.Visible) { int ah = audioNote.Fit(cw); audioNote.SetBounds(x, y, cw, ah); y += ah; }
             y += gap;
-            hName.SetBounds(x, y, cw, S(24)); y += S(30);
+            hName.SetBounds(x, y, cw, S(24)); y += head;
             name.SetBounds(x, y, cw, S(36)); y += S(36) + gap;
             int bottom = side.Height - S(16);
             int actH = copy.Visible ? S(36) + S(8) : 0;
             int sh = status.Text.Length > 0 ? Math.Max(S(18), status.Fit(cw)) + S(8) : 0;
-            int exY = bottom - actH - sh - S(46);
+            int exY = bottom - actH - sh - eh;
             note.Visible = !compact;
             if (note.Visible) { int nh = note.Fit(cw); note.SetBounds(x, Math.Max(y, exY - nh - S(10)), cw, nh); if (note.Top + nh + S(10) > exY) note.Visible = false; }
-            export.SetBounds(x, Math.Max(y, exY), cw, S(46));
+            export.SetBounds(x, Math.Max(y, exY), cw, eh);
             status.SetBounds(x, export.Bottom + S(8), cw, Math.Max(S(18), status.Fit(cw)));
             int ay = export.Bottom + S(8) + sh;
             copy.SetBounds(x, ay, (cw - S(8)) / 2, S(36)); show.SetBounds(copy.Right + S(8), ay, cw - copy.Width - S(8), S(36));
-            return y <= exY || compact;
+            return y <= exY;
+        }
+
+        void FeedLevels()
+        {
+            LevelBar[] bars = { gameLevel, micLevel, otherLevel };
+#if DEV
+            if (Program.Demo) { gameLevel.Feed(0.5f); micLevel.Feed(0.12f); otherLevel.Feed(0.03f); return; }
+#endif
+            for (int i = 0; i < bars.Length; i++) if (bars[i].Visible) bars[i].Feed(mixer != null ? mixer.Level(i) : 0);
         }
 
         double shownAspect; string lastTime = ""; double lastPos = -1; bool lastPlaying;
@@ -330,6 +389,8 @@ namespace Clutch
             bool playing = Video.Playing;
             if (playing && Video.Position >= line.Out) { Video.Pause(); Video.Position = line.In; playing = false; }
             double pos = Program.Demo ? line.Position : Video.Position;
+            if (mixer != null) mixer.Sync(playing && Video.HasOwnMixer, pos);
+            FeedLevels();
             if (Math.Abs(pos - lastPos) > 0.01) { lastPos = pos; line.Position = pos; line.Invalidate(); }
             if (playing != lastPlaying) { lastPlaying = playing; play.Icon = playing ? Glyph.Pause : Glyph.Play; play.Invalidate(); }
             string t = Stamp(pos) + "  /  " + Stamp(line.Length);
@@ -345,7 +406,7 @@ namespace Clutch
         public void ShotVertical() { format.Index = 1; cropPos.Value = 30; UpdateNotes(); Shade(); }
 #endif
         public override void Entered() { lastPos = -1; timer.Start(); }
-        public override void Leaving() { timer.Stop(); Video.Pause(); }
+        public override void Leaving() { timer.Stop(); Video.Pause(); if (mixer != null) mixer.Sync(false, 0); }
 
         void Export()
         {
@@ -359,15 +420,20 @@ namespace Clutch
             string outPath = Library.UniquePath(Path.Combine(Path.GetDirectoryName(src), Library.SafeName(file) + ".mp4"));
             double a = line.In, b = line.Out;
             int target = Sizes[Math.Max(0, size.Index)];
-            if (target == 0 && !vert && keyframes.Count > 0) { double k = 0; foreach (double t in keyframes) if (t <= a + 0.02) k = t; a = k; }
             double gv = gameVol.Value / 100.0, mv = micVol.Value / 100.0, ov = otherVol.Value / 100.0;
-            List<string> tr = tracks; string enc = EncoderName();
+            List<string> tr = tracksKnown ? tracks : null; List<double> keys = keyframes; string enc = EncoderName();
             exporting = true; exportProgress = 0; export.Progress = 0; copy.Visible = show.Visible = false; status.Text = ""; status.Fore = C.Sub; Relayout();
             size.Enabled = format.Enabled = false;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string err = null; long bytes = 0;
-                try { err = RunExport(src, outPath, a, b, target, gv, mv, ov, tr, enc, vert, pos, vk, delegate (double p) { exportProgress = p; }); if (err == null) bytes = new FileInfo(outPath).Length; }
+                try
+                {
+                    if (tr == null) tr = FFmpeg.AudioTracks(src);
+                    if (target == 0 && !vert) a = SnapBack(keys ?? Keyframes(src), a);
+                    err = RunExport(src, outPath, a, b, target, gv, mv, ov, tr, enc, vert, pos, vk, delegate (double p) { exportProgress = p; });
+                    if (err == null) bytes = new FileInfo(outPath).Length;
+                }
                 catch (Exception ex) { err = ex.Message; Log.Error("Export", ex); }
                 Post(delegate
                 {
@@ -375,12 +441,12 @@ namespace Clutch
                     if (err == null)
                     {
                         lastExport = outPath;
-                        status.Fore = C.Good; status.Text = "Saved \"" + Path.GetFileName(outPath) + "\" (" + Library.NiceSize(bytes) + ")";
+                        status.Fore = C.Text; status.Text = "Saved \"" + Path.GetFileName(outPath) + "\" (" + Library.NiceSize(bytes) + ")";
                         copy.Visible = show.Visible = true;
                         Library.Add(outPath, game, b - a);
                         Main.Toast.Show(Glyph.Check, "Exported " + Library.NiceSize(bytes), "Copy file", CopyExport, 6000);
                     }
-                    else { status.Fore = C.Warn; status.Text = err; }
+                    else { status.Fore = C.Danger; status.Text = err; }
                     ExportLabel(); Relayout(); status.Invalidate(); export.Invalidate();
                 });
             });
@@ -396,6 +462,12 @@ namespace Clutch
             return RunExport(src, outPath, a, b, targetMB, 1, 1, 1, FFmpeg.AudioTracks(src), EncoderName(), true, pos, 8000, null);
         }
 #endif
+
+        static double SnapBack(List<double> keys, double start)
+        {
+            double k = 0; foreach (double t in keys) if (t <= start + 0.02) k = t;
+            return k > 0 ? k + 0.002 : 0;
+        }
 
         public static int Track(List<string> tr, params string[] names)
         {

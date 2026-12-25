@@ -9,7 +9,6 @@ namespace Clutch
     {
         public Clip Clip;
         public readonly VideoView Video = new VideoView();
-        readonly Btn back = new Btn("Clips", Glyph.Back, BtnStyle.Subtle);
         readonly Btn prev = new Btn("", "\uE76B", BtnStyle.Subtle), next = new Btn("", "\uE76C", BtnStyle.Subtle);
         readonly Btn fav = new Btn("", Glyph.Star, BtnStyle.Standard), rename = new Btn("", Glyph.Rename, BtnStyle.Subtle),
                      folder = new Btn("", Glyph.Folder, BtnStyle.Standard), delete = new Btn("", Glyph.Delete, BtnStyle.Standard),
@@ -31,7 +30,6 @@ namespace Clutch
 
         public ViewerPage(MainForm m) : base(m)
         {
-            back.Click += delegate { Main.Go(Main.Clips); };
             prev.Click += delegate { Step(-1); };
             next.Click += delegate { Step(1); };
             fav.Click += delegate { if (Clip != null) { Main.ToggleFavorite(Clip); Sync(); } };
@@ -68,9 +66,9 @@ namespace Clutch
             shot.Click += delegate { Screenshot(); };
             frame.Fill = Color.Black; frame.Padding = new Padding(1);
             frame.Controls.Add(Video);
-            foreach (Control c in new Control[] { back, title, edit, underline, meta, prev, next, fav, rename, folder, delete, trim, discord, frame, bar, external }) Controls.Add(c);
-            bar.BackColor = Color.FromArgb(18, 16, 26);
-            bar.Paint += delegate (object o, PaintEventArgs e) { using (Pen p = new Pen(Color.FromArgb(40, 255, 255, 255))) e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
+            foreach (Control c in new Control[] { title, edit, underline, meta, prev, next, fav, rename, folder, delete, trim, discord, frame, bar, external }) Controls.Add(c);
+            bar.BackColor = C.Panel;
+            bar.Paint += delegate (object o, PaintEventArgs e) { using (Pen p = new Pen(C.Stroke)) e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
             foreach (Control c in new Control[] { play, stepBack, stepFwd, seek, time, speed, loop, shot, vol, volume, full }) { c.BackColor = bar.BackColor; bar.Controls.Add(c); }
             timer.Interval = 100; timer.Tick += delegate { Tick(); };
         }
@@ -234,27 +232,26 @@ namespace Clutch
 
         public override void Relayout()
         {
-            int pad = S(28), w = ClientSize.Width, h = ClientSize.Height, bh = S(36);
-            back.SetBounds(pad - S(10), S(14), S(96), S(34));
+            int pad = S(20), w = ClientSize.Width, h = ClientSize.Height, bh = S(36);
             int x = w - pad;
-            trim.Height = bh; trim.Width = trim.PreferredWidth() + S(8); trim.Location = new Point(x - trim.Width, S(62)); x = trim.Left - S(10);
-            discord.Height = bh; discord.Width = discord.PreferredWidth() + S(4); discord.Location = new Point(x - discord.Width, S(62)); x = discord.Left - S(10);
-            foreach (Btn b in new[] { delete, folder, fav }) { b.SetBounds(x - bh, S(62), bh, bh); x -= bh + S(8); }
+            trim.Height = bh; trim.Width = trim.PreferredWidth() + S(8); trim.Location = new Point(x - trim.Width, S(6)); x = trim.Left - S(10);
+            discord.Height = bh; discord.Width = discord.PreferredWidth() + S(4); discord.Location = new Point(x - discord.Width, S(6)); x = discord.Left - S(10);
+            foreach (Btn b in new[] { delete, folder, fav }) { b.SetBounds(x - bh, S(6), bh, bh); x -= bh + S(8); }
             x -= S(10);
-            foreach (Btn b in new[] { next, prev }) { b.SetBounds(x - bh, S(62), bh, bh); x -= bh + S(2); }
+            foreach (Btn b in new[] { next, prev }) { b.SetBounds(x - bh, S(6), bh, bh); x -= bh + S(2); }
             int maxW = Math.Max(S(100), x - pad - S(60));
             int tw = Math.Min(maxW, Ui.Measure(edit.Visible ? edit.Text + "  " : title.Text, Ui.F(16, 4)).Width + S(6));
-            title.SetBounds(pad, S(54), tw, S(32));
-            edit.Font = Ui.F(16, 4); edit.SetBounds(pad, S(54) + (S(32) - edit.PreferredHeight) / 2, Math.Max(S(160), tw), edit.PreferredHeight);
-            underline.SetBounds(pad, S(86), edit.Width, S(2));
-            rename.SetBounds((edit.Visible ? edit.Right : title.Right) + S(4), S(55), S(32), S(32));
-            meta.SetBounds(pad, S(86), Math.Max(S(100), x - pad - S(10)), S(22));
-            int top = S(122), bottom = h - S(20);
+            title.SetBounds(pad, S(0), tw, S(30));
+            edit.Font = Ui.F(16, 4); edit.SetBounds(pad, (S(30) - edit.PreferredHeight) / 2, Math.Max(S(160), tw), edit.PreferredHeight);
+            underline.SetBounds(pad, S(29), edit.Width, S(2));
+            rename.SetBounds((edit.Visible ? edit.Right : title.Right) + S(4), S(0), S(30), S(30));
+            meta.SetBounds(pad, S(28), Math.Max(S(100), x - pad - S(10)), S(22));
+            int top = S(62), bottom = h - S(16);
             int vw = w - pad * 2, vh = bottom - top;
             double ar = Video.Aspect > 0 ? Video.Aspect : VideoView.DefaultAspect(); shownAspect = ar;
             int fw = Math.Min(vw, (int)(vh * ar)), fh = (int)(fw / ar);
-            frame.SetBounds((w - fw) / 2, top + (vh - fh) / 2, fw, fh);
-            Video.SetBounds(S(4), S(4), fw - S(8), fh - S(8));
+            frame.SetBounds(pad, top, vw, vh);
+            Video.SetBounds((vw - fw) / 2 + S(4), (vh - fh) / 2 + S(4), fw - S(8), fh - S(8));
             bar.SetBounds(frame.Left + S(4), frame.Bottom - S(4) - S(54), Math.Max(S(420), frame.Width - S(8)), S(54)); bar.BringToFront();
             int ty = S(7), right = bar.Width - S(6);
             play.SetBounds(S(6), ty, S(40), S(40));
@@ -290,6 +287,9 @@ namespace Clutch
             if (time.Text != t) time.Text = t;
         }
 
+        public override string Heading { get { return "Clip"; } }
+        public override bool CanGoBack { get { return true; } }
+        public override void GoBack() { Main.Go(Main.Clips); }
         public override void Entered() { timer.Start(); Sync(); }
         public override void Leaving() { timer.Stop(); Video.Pause(); }
     }

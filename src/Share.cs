@@ -135,7 +135,7 @@ namespace Clutch
             if (icon.Length == 0) return;
             Ui.Prep(e.Graphics);
             Rectangle r = new Rectangle(S(24), S(22), S(32), S(32));
-            Ui.FillRound(e.Graphics, r, S(8), Ui.Mix(C.Panel, C.Text, 0.07f));
+            Ui.FillRound(e.Graphics, r, Ui.R, Ui.Mix(C.Panel, C.Text, 0.07f));
             Ui.DrawIcon(e.Graphics, icon, 12, r, C.Text);
         }
 
@@ -159,9 +159,7 @@ namespace Clutch
         static readonly string[] Plans = { "Discord free", "Nitro Basic", "Nitro" };
         static bool busy; static double progress; static string label = "";
 
-        public static void Menu(MainForm m, Clip c, Control anchor, Point at) { MenuMany(m, new List<Clip> { c }, anchor, at); }
-
-        public static void MenuMany(MainForm m, List<Clip> clips, Control anchor, Point at)
+        public static void Menu(MainForm m, List<Clip> clips, Control anchor, Point at)
         {
             ContextMenuStrip menu = Menus.Make();
             ToolStripMenuItem head = new ToolStripMenuItem(clips.Count == 1 ? "Fit for Discord" : "Fit " + clips.Count + " clips for Discord"); head.Enabled = false; head.Tag = Glyph.Discord; menu.Items.Add(head);
@@ -170,62 +168,28 @@ namespace Clutch
                 int k = i;
                 ToolStripMenuItem it = new ToolStripMenuItem("Under " + Sizes[i] + " MB  \u00B7  " + Plans[i]);
                 it.Checked = Settings.Cur.DiscordMB == Sizes[i];
-                it.Click += delegate { if (clips.Count == 1) Start(m, clips[0], Sizes[k]); else StartMany(m, clips, Sizes[k]); };
+                it.Click += delegate { Settings.Cur.DiscordMB = Sizes[k]; Settings.Save(); FitAndCopy(m, clips, Sizes[k]); };
                 menu.Items.Add(it);
             }
             menu.Show(anchor, at);
         }
 
-        static bool Ready(MainForm m, int mb)
+        static bool Ready(MainForm m)
         {
-            Settings.Cur.DiscordMB = mb; Settings.Save();
             if (busy) { m.Toast.Show(Glyph.Discord, "Already fitting clips for Discord. Wait for it to finish.", null, null, 3500); return false; }
             if (!FFmpeg.Ready) { m.Toast.Show(Glyph.Warning, "Finish the FFmpeg setup first.", null, null, 4000); return false; }
             return true;
         }
 
-        public static void Start(MainForm m, Clip c, int mb)
+        static void FitAndCopy(MainForm m, List<Clip> clips, int mb)
         {
-            if (c == null || !File.Exists(c.Path) || !Ready(m, mb)) return;
-            if (c.Size <= mb * 1000L * 1000L) { Copy(m, new List<string> { c.Path }, "Already under " + mb + " MB, so it's copied as it is. Paste it into Discord with Ctrl+V.", null); return; }
-            System.Windows.Forms.Timer t = Progress(m); label = "Fitting for Discord";
-            Fit(m, c, mb, delegate (string outPath, long bytes, string err)
+            Prepare(m, clips, mb, delegate (List<string> paths)
             {
-                busy = false; t.Stop(); t.Dispose();
-                if (err != null)
-                {
-                    bool longer = err.Contains("shorter");
-                    m.Toast.Show(Glyph.Warning, longer ? "Too long to fit in " + mb + " MB. Trim it shorter first." : err, longer ? "Trim" : null, longer ? (Action)delegate { m.TrimClip(c); } : null, 7000);
-                    return;
-                }
-                Copy(m, new List<string> { outPath }, "Fitted to " + Library.NiceSize(bytes) + " and copied. Paste it into Discord with Ctrl+V.", outPath);
+                bool untouched = paths.TrueForAll(delegate (string p) { return clips.Exists(delegate (Clip c) { return c.Path == p; }); });
+                string what = untouched ? "Already under " + mb + " MB, so copied as " + (paths.Count == 1 ? "it is" : "they are")
+                    : paths.Count == 1 ? "Fitted to " + Library.NiceSize(new FileInfo(paths[0]).Length) + " and copied" : "Fitted " + paths.Count + " clips and copied them";
+                Copy(m, paths, what + ". Paste into Discord with Ctrl+V.", untouched ? null : paths[paths.Count - 1]);
             });
-        }
-
-        public static void StartMany(MainForm m, List<Clip> clips, int mb)
-        {
-            if (!Ready(m, mb)) return;
-            List<Clip> todo = new List<Clip>(); foreach (Clip c in clips) if (File.Exists(c.Path)) todo.Add(c);
-            if (todo.Count == 0) return;
-            List<string> made = new List<string>(); int failed = 0, index = 0;
-            System.Windows.Forms.Timer t = Progress(m);
-            Action next = null;
-            next = delegate
-            {
-                if (index >= todo.Count)
-                {
-                    busy = false; t.Stop(); t.Dispose();
-                    string msg = made.Count == 0 ? "None of those clips could be fitted. Trim long ones shorter first."
-                        : "Fitted " + (made.Count == 1 ? "1 clip" : made.Count + " clips") + " and copied them. Paste into Discord with Ctrl+V." + (failed > 0 ? " " + failed + " were too long or failed." : "");
-                    if (made.Count > 0) Copy(m, made, msg, made[made.Count - 1]); else m.Toast.Show(Glyph.Warning, msg, null, null, 7000);
-                    return;
-                }
-                Clip c = todo[index++];
-                label = "Fitting for Discord (" + index + " of " + todo.Count + ")";
-                if (c.Size <= mb * 1000L * 1000L) { made.Add(c.Path); next(); return; }
-                Fit(m, c, mb, delegate (string outPath, long bytes, string err) { if (err == null) made.Add(outPath); else failed++; next(); });
-            };
-            next();
         }
 
         public static void Prepare(MainForm m, List<Clip> clips, int mb, Action<List<string>> ready)
@@ -235,7 +199,7 @@ namespace Clutch
             long limit = mb * 1000L * 1000L;
             bool allSmall = todo.TrueForAll(delegate (Clip c) { return c.Size <= limit; });
             if (allSmall) { List<string> direct = new List<string>(); foreach (Clip c in todo) direct.Add(c.Path); ready(direct); return; }
-            if (!Ready(m, mb)) return;
+            if (!Ready(m)) return;
             List<string> made = new List<string>(); int failed = 0, index = 0; string lastErr = null;
             System.Windows.Forms.Timer t = Progress(m);
             Action next = null;
@@ -252,14 +216,14 @@ namespace Clutch
                             longer && only != null ? "Trim" : null, longer && only != null ? (Action)delegate { m.TrimClip(only); } : null, 7000);
                         return;
                     }
-                    if (failed > 0) m.Toast.Show(Glyph.Warning, failed + (failed == 1 ? " clip was" : " clips were") + " too long or failed, so " + (made.Count == 1 ? "1 clip is" : made.Count + " clips are") + " ready.", null, null, 5000);
                     ready(made);
+                    if (failed > 0) m.Toast.Show(Glyph.Warning, failed + (failed == 1 ? " clip was" : " clips were") + " too long or failed, so " + (made.Count == 1 ? "1 clip is" : made.Count + " clips are") + " ready.", null, null, 5000);
                     return;
                 }
                 Clip c = todo[index++];
                 label = todo.Count == 1 ? "Fitting for Discord" : "Fitting for Discord (" + index + " of " + todo.Count + ")";
                 if (c.Size <= limit) { made.Add(c.Path); next(); return; }
-                Fit(m, c, mb, delegate (string outPath, long bytes, string err) { if (err == null) made.Add(outPath); else { failed++; lastErr = err; } next(); });
+                Fit(m, c, mb, delegate (string outPath, string err) { if (err == null) made.Add(outPath); else { failed++; lastErr = err; } next(); });
             };
             next();
         }
@@ -278,7 +242,7 @@ namespace Clutch
             return t;
         }
 
-        static void Fit(MainForm m, Clip c, int mb, Action<string, long, string> done)
+        static void Fit(MainForm m, Clip c, int mb, Action<string, string> done)
         {
             progress = 0;
             string src = c.Path, game = c.Game, enc = TrimPage.EncoderName();
@@ -286,15 +250,14 @@ namespace Clutch
             string outPath = Library.UniquePath(Path.Combine(Path.GetDirectoryName(src), Library.SafeName(c.Title + " (Discord)") + ".mp4"));
             ThreadPool.QueueUserWorkItem(delegate
             {
-                string err = null; double dur = known; long bytes = 0;
+                string err = null; double dur = known;
                 try
                 {
                     if (dur <= 0) dur = FFmpeg.Duration(src);
                     err = TrimPage.RunExport(src, outPath, 0, dur, mb, 1, mic, 1, FFmpeg.AudioTracks(src), enc, false, 0.5, 0, delegate (double p) { progress = p; });
-                    if (err == null) bytes = new FileInfo(outPath).Length;
                 }
                 catch (Exception ex) { err = "Couldn't fit it for Discord. Details are in the error log."; Log.Error("Fit for Discord", ex); }
-                Post(m, delegate { if (err == null) Library.Add(outPath, game, dur); done(outPath, bytes, err); });
+                Post(m, delegate { if (err == null) Library.Add(outPath, game, dur); done(outPath, err); });
             });
         }
 
@@ -302,7 +265,7 @@ namespace Clutch
         {
             try
             {
-                StringCollection sc = new StringCollection(); foreach (string p in paths) sc.Add(p); Clipboard.SetFileDropList(sc);
+                CopyFiles(paths);
                 m.Toast.Show(Glyph.Discord, message, reveal != null ? "Show" : null, reveal != null ? (Action)delegate { try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + reveal + "\""); } catch { } } : null, 8000);
             }
             catch (Exception ex) { Log.Error("Copy clip", ex); }
@@ -319,13 +282,13 @@ namespace Clutch
 
         public static void Start(MainForm m)
         {
-            if (busy) { m.Toast.Show(Glyph.Import, "Already importing from Medal.", null, null, 3000); return; }
+            if (busy) { m.Toast.Show(Glyph.Download, "Already importing from Medal.", null, null, 3000); return; }
             string root;
             Cursor.Current = Cursors.WaitCursor;
             try { root = Find(); } finally { Cursor.Current = Cursors.Default; }
             if (root == null)
             {
-                if (ChoiceDialog.Ask(m, "Import from Medal", "Clutch couldn't find Medal's clips on this PC. If you moved Medal's folder, choose it and Clutch will bring the clips in, sorted by game.", Glyph.Import, "Choose folder", "Cancel") != 0) return;
+                if (ChoiceDialog.Ask(m, "Import from Medal", "Clutch couldn't find Medal's clips on this PC. If you moved Medal's folder, choose it and Clutch will bring the clips in, sorted by game.", Glyph.Download, "Choose folder", "Cancel") != 0) return;
                 root = FolderPicker.Pick(m, "Choose Medal's clips folder", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
                 if (root == null) return;
             }
@@ -340,7 +303,7 @@ namespace Clutch
             int pick = ChoiceDialog.Ask(m, "Import from Medal",
                 "Found " + (files.Count == 1 ? "1 clip" : files.Count + " clips") + " (" + size + ") in " + root + ". Clutch keeps each clip's game and date.\n\n"
                 + "Copy leaves Medal's clips where they are and uses " + size + " more space. Move takes them out of Medal's folder and uses no extra space.",
-                Glyph.Import, "Copy", "Move", "Cancel");
+                Glyph.Download, "Copy", "Move", "Cancel");
             if (pick != 0 && pick != 1) return;
             bool move = pick == 1;
             bool sameDrive = string.Equals(Path.GetPathRoot(Path.GetFullPath(root)), Path.GetPathRoot(Path.GetFullPath(clutch)), StringComparison.OrdinalIgnoreCase);
@@ -359,7 +322,7 @@ namespace Clutch
             busy = true; stop = false;
             int handled = 0, count = files.Count;
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer(); t.Interval = 400;
-            EventHandler show = delegate { m.Toast.Show(Glyph.Import, (move ? "Moving" : "Copying") + " clips from Medal\u2026  " + handled + " of " + count, "Stop", delegate { stop = true; }, 2500); };
+            EventHandler show = delegate { m.Toast.Show(Glyph.Download, (move ? "Moving" : "Copying") + " clips from Medal\u2026  " + handled + " of " + count, "Stop", delegate { stop = true; }, 2500); };
             t.Tick += show; t.Start(); show(null, EventArgs.Empty);
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -594,7 +557,7 @@ namespace Clutch
         void Build()
         {
             hits.Clear(); overflow.Clear(); more = Rectangle.Empty;
-            int h = Height - S(2), gap = S(8), x = 0;
+            int h = Height, gap = S(6), x = 0;
             int allW = ChipW("All", total.ToString(), false);
             hits.Add(new KeyValuePair<Rectangle, string>(new Rectangle(x, 0, allW, h), AllKey)); x += allW + gap;
             int moreW = h;
@@ -627,8 +590,8 @@ namespace Clutch
                 Rectangle r = hits[k].Key; string key = hits[k].Value;
                 bool all = key == AllKey, on = all ? selected == null : key == selected;
                 RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-                if (on) Ui.FillAccent(g, rf, rf.Height / 2, hot == k ? 0.08f : 0, 255);
-                else { Ui.FillRound(g, rf, rf.Height / 2, hot == k ? C.Control : C.Panel); Ui.StrokeRound(g, rf, rf.Height / 2, Ui.Mix(C.Panel, C.Text, 0.08f), 1); }
+                if (on) Ui.FillAccent(g, rf, Ui.R, hot == k ? 0.08f : 0, 255);
+                else { Ui.FillRound(g, rf, Ui.R, hot == k ? C.Control : C.Panel); Ui.StrokeRound(g, rf, Ui.R, Ui.Mix(C.Panel, C.Text, 0.08f), 1); }
                 int x = r.X + S(14);
                 if (!all) { ClipGrid.GameBadge(g, key, new Rectangle(x, r.Y + (r.Height - S(16)) / 2, S(16), S(16))); x += S(22); }
                 string label = all ? "All" : key, num = (all ? total : counts[names.IndexOf(key)]).ToString();
@@ -640,9 +603,9 @@ namespace Clutch
             if (!more.IsEmpty)
             {
                 RectangleF rf = new RectangleF(more.X + 0.5f, more.Y + 0.5f, more.Width - 1, more.Height - 1);
-                Ui.FillRound(g, rf, rf.Height / 2, hot == -1 ? C.Control : C.Panel);
-                Ui.StrokeRound(g, rf, rf.Height / 2, Ui.Mix(C.Panel, C.Text, 0.08f), 1);
-                Ui.DrawIcon(g, Glyph.Add, 10, more, overflow.Count > 0 ? C.AccentHi : C.Text);
+                Ui.FillRound(g, rf, Ui.R, hot == -1 ? C.Control : C.Panel);
+                Ui.StrokeRound(g, rf, Ui.R, Ui.Mix(C.Panel, C.Text, 0.08f), 1);
+                Ui.DrawIcon(g, Glyph.Add, 10, more, overflow.Count > 0 ? C.Text : C.Text);
             }
         }
 
@@ -679,85 +642,6 @@ namespace Clutch
         }
 
         void Pick(string name) { selected = name; Invalidate(); if (Picked != null) Picked(name); }
-    }
-
-
-    static class Backdrop
-    {
-        static Bitmap bmp;
-
-        public static void Free() { if (bmp != null) { bmp.Dispose(); bmp = null; } }
-
-        public static void Draw(Graphics g, Size page, Point offset)
-        {
-            if (page.Width < 2 || page.Height < 2) return;
-            if (bmp == null || bmp.Width != page.Width || bmp.Height != page.Height) { Free(); bmp = Make(page.Width, page.Height); }
-            g.DrawImageUnscaled(bmp, offset.X, offset.Y);
-        }
-
-        static Bitmap Make(int w, int h)
-        {
-            Bitmap b = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (Graphics g = Graphics.FromImage(b))
-            {
-                g.Clear(C.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                Glow(g, w * 0.92f, h * 0.95f, w * 0.7f, h * 0.8f, Color.FromArgb(44, C.Accent));
-                Glow(g, w * 0.02f, h * 1.05f, w * 0.45f, h * 0.5f, Color.FromArgb(22, 80, 90, 255));
-                int s = Math.Min(Ui.S(380), Math.Min(w, h) * 9 / 20);
-                using (Bitmap logo = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-                {
-                    using (Graphics lg = Graphics.FromImage(logo)) { Ui.Prep(lg); Ui.DrawLogo(lg, new Rectangle(0, 0, s, s)); }
-                    System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix(); cm.Matrix33 = 0.045f;
-                    using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
-                    {
-                        ia.SetColorMatrix(cm);
-                        g.DrawImage(logo, new Rectangle(w - s - Ui.S(60), h - s - Ui.S(50), s, s), 0, 0, s, s, GraphicsUnit.Pixel, ia);
-                    }
-                }
-            }
-            Dither(b);
-            return b;
-        }
-
-        static unsafe void Dither(Bitmap b)
-        {
-            Rectangle all = new Rectangle(0, 0, b.Width, b.Height);
-            System.Drawing.Imaging.BitmapData d = b.LockBits(all, System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            try
-            {
-                uint seed = 2463534242;
-                for (int y = 0; y < b.Height; y++)
-                {
-                    byte* row = (byte*)d.Scan0 + y * d.Stride;
-                    for (int x = 0; x < b.Width; x++)
-                    {
-                        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
-                        int n = (int)(seed % 3) - 1;
-                        if (n == 0) continue;
-                        byte* px = row + x * 4;
-                        for (int k = 0; k < 3; k++) { int v = px[k] + n; px[k] = (byte)(v < 0 ? 0 : v > 255 ? 255 : v); }
-                    }
-                }
-            }
-            finally { b.UnlockBits(d); }
-        }
-
-        static void Glow(Graphics g, float cx, float cy, float rx, float ry, Color c)
-        {
-            using (System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath())
-            {
-                p.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
-                using (System.Drawing.Drawing2D.PathGradientBrush br = new System.Drawing.Drawing2D.PathGradientBrush(p))
-                {
-                    br.CenterColor = c; br.SurroundColors = new[] { Color.FromArgb(0, c) };
-                    System.Drawing.Drawing2D.Blend bl = new System.Drawing.Drawing2D.Blend();
-                    bl.Positions = new[] { 0f, 0.25f, 0.55f, 0.8f, 1f };
-                    bl.Factors = new[] { 0f, 0.08f, 0.35f, 0.75f, 1f };
-                    br.Blend = bl;
-                    g.FillPath(br, p);
-                }
-            }
-        }
     }
 
     class OptionTiles : Ctl
@@ -799,10 +683,10 @@ namespace Clutch
             {
                 Rectangle r = Tile(i); Item it = Items[i]; bool on = i == Index;
                 RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-                Ui.FillRound(g, rf, S(10), on ? Ui.Mix(C.Panel, C.Accent, 0.16f) : hot == i ? C.Control : C.Panel);
-                Ui.StrokeRound(g, rf, S(10), on ? C.Accent : Ui.Mix(C.Panel, C.Text, 0.08f), on ? S(1.5f) : 1);
+                Ui.FillRound(g, rf, Ui.R, on ? Ui.Mix(C.Panel, C.Accent, 0.1f) : hot == i ? C.Control : C.Panel);
+                Ui.StrokeRound(g, rf, Ui.R, on ? C.Accent : Ui.Mix(C.Panel, C.Text, 0.08f), on ? S(1.5f) : 1);
                 int x = r.X + S(12);
-                Ui.DrawIcon(g, it.Icon, 11, new Rectangle(x, r.Y, S(22), r.Height), on ? C.AccentHi : C.Sub);
+                Ui.DrawIcon(g, it.Icon, 11, new Rectangle(x, r.Y, S(22), r.Height), on ? C.Text : C.Sub);
                 x += S(30);
                 if (ShowSub && it.Sub.Length > 0)
                 {
@@ -821,7 +705,7 @@ namespace Clutch
         {
             right = rightSide;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Color.FromArgb(14, 12, 22);
+            BackColor = C.Bg;
         }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -830,34 +714,6 @@ namespace Clutch
                 for (int x = -Height; x < Width; x += Ui.S(12)) g.DrawLine(p, x, Height, x + Height, 0);
             int w = Ui.S(2);
             using (SolidBrush b = new SolidBrush(C.Accent)) g.FillRectangle(b, right ? 0 : Width - w, 0, w, Height);
-        }
-    }
-
-    class BackdropPanel : Panel
-    {
-        public Control Page;
-        public BackdropPanel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); BackColor = C.Bg; }
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            if (Page == null || !Page.IsHandleCreated || !IsHandleCreated) { base.OnPaintBackground(e); return; }
-            Point o = Page.PointToClient(PointToScreen(Point.Empty));
-            Backdrop.Draw(e.Graphics, Page.ClientSize, new Point(-o.X, -o.Y));
-        }
-    }
-
-    class BackdropScroller : Scroller
-    {
-        public Control Page;
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            if (Page == null || !Page.IsHandleCreated || !IsHandleCreated) { base.OnPaintBackground(e); return; }
-            Point o = Page.PointToClient(PointToScreen(Point.Empty));
-            Backdrop.Draw(e.Graphics, Page.ClientSize, new Point(-o.X, -o.Y));
-        }
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-            if (m.Msg == 0x115 || m.Msg == 0x20A) Invalidate(true);
         }
     }
 
@@ -895,10 +751,10 @@ namespace Clutch
             {
                 Rectangle r = Tab(i); bool on = i == index;
                 RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-                if (on) Ui.FillAccent(g, rf, rf.Height / 2, hot == i ? 0.08f : 0, 255);
-                else { Ui.FillRound(g, rf, rf.Height / 2, hot == i ? C.Control : C.Panel); Ui.StrokeRound(g, rf, rf.Height / 2, Ui.Mix(C.Panel, C.Text, 0.08f), 1); }
-                Ui.DrawIcon(g, icons[i], 10, new Rectangle(r.X + S(14), r.Y, S(22), r.Height), on ? Color.White : C.Sub);
-                Ui.TextLeft(g, items[i], Ui.F(9.5f, 1), new Rectangle(r.X + S(42), r.Y, r.Width - S(46), r.Height - S(1)), on ? Color.White : C.Text);
+                if (on) Ui.FillAccent(g, rf, Ui.R, hot == i ? 0.08f : 0, 255);
+                else { Ui.FillRound(g, rf, Ui.R, hot == i ? C.Control : C.Panel); Ui.StrokeRound(g, rf, Ui.R, Ui.Mix(C.Panel, C.Text, 0.08f), 1); }
+                Ui.DrawIcon(g, icons[i], 10, new Rectangle(r.X + S(14), r.Y, S(22), r.Height), on ? C.AccentText : C.Sub);
+                Ui.TextLeft(g, items[i], Ui.F(9.5f, 1), new Rectangle(r.X + S(42), r.Y, r.Width - S(46), r.Height - S(1)), on ? C.AccentText : C.Text);
             }
         }
     }
@@ -938,7 +794,7 @@ namespace Clutch
             {
                 int col = i % 2, x = S(28) + col * (colW + S(24));
                 string[] grp = Groups[i];
-                Ui.TextLeft(g, grp[0], Ui.F(10.5f, 4), new Rectangle(x, y[col], colW, S(26)), C.AccentHi); y[col] += S(34);
+                Ui.TextLeft(g, grp[0], Ui.F(10.5f, 4), new Rectangle(x, y[col], colW, S(26)), C.Text); y[col] += S(34);
                 for (int k = 1; k < grp.Length; k++)
                 {
                     string[] p = grp[k].Split('|');
@@ -948,8 +804,7 @@ namespace Clutch
                     {
                         int kw = Math.Max(S(28), Ui.Measure(part, Ui.F(8.5f, 5)).Width + S(16));
                         Rectangle cap = new Rectangle(kx, y[col] + S(2), kw, S(26));
-                        Ui.FillRound(g, new RectangleF(cap.X, cap.Y + S(2), cap.Width, cap.Height), S(6), Ui.Mix(C.Control, Color.Black, 0.35f));
-                        Ui.FillRound(g, cap, S(6), C.ControlHi);
+                        Ui.FillRound(g, cap, Ui.Rs, C.Control);
                         Ui.TextCenter(g, part, Ui.F(8.5f, 5), cap, C.Text);
                         kx = cap.Right + S(6);
                     }
@@ -983,7 +838,7 @@ namespace Clutch
             Menus.Item(menu, "Share" + n + " as spoiler", "\uE7B3", delegate { Share(m, clips, true); });
             Menus.Item(menu, "Copy" + n + " as spoiler", Glyph.Copy, delegate { CopySpoiler(m, clips); });
             menu.Items.Add(new ToolStripSeparator());
-            Menus.Item(menu, "Fit to a size\u2026", Glyph.Save, delegate { DiscordFit.MenuMany(m, clips, anchor, at); });
+            Menus.Item(menu, "Fit to a size\u2026", Glyph.Save, delegate { DiscordFit.Menu(m, clips, anchor, at); });
             menu.Show(anchor, at);
         }
 
@@ -1124,7 +979,7 @@ namespace Clutch
             protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
             {
                 if (!e.Item.Selected || !e.Item.Enabled) return;
-                Ui.Prep(e.Graphics); Ui.FillRound(e.Graphics, new RectangleF(Ui.S(2), 1, e.Item.Width - Ui.S(4), e.Item.Height - 2), Ui.S(8), C.Control);
+                Ui.Prep(e.Graphics); Ui.FillRound(e.Graphics, new RectangleF(Ui.S(2), 1, e.Item.Width - Ui.S(4), e.Item.Height - 2), Ui.Rs, C.Control);
             }
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
             {
@@ -1141,8 +996,8 @@ namespace Clutch
                     {
                         int bw = Math.Max(Ui.S(24), rw + Ui.S(14));
                         Rectangle b = new Rectangle(right - bw, (h - Ui.S(24)) / 2, bw, Ui.S(24));
-                        Ui.FillRound(g, b, Ui.S(12), t.RightColor);
-                        Ui.TextCenter(g, t.Right, rf, b, Color.White);
+                        Ui.FillRound(g, b, Ui.Rs, t.RightColor);
+                        Ui.TextCenter(g, t.Right, rf, b, C.AccentText);
                         right = b.Left - Ui.S(10);
                     }
                     else { Ui.TextRight(g, t.Right, rf, new Rectangle(right - rw - Ui.S(4), 0, rw + Ui.S(4), h), t.RightColor); right -= rw + Ui.S(14); }
@@ -1188,12 +1043,12 @@ namespace Clutch
         {
             Graphics g = Begin(e);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            Ui.FillRound(g, r, S(12), C.CardHi); Ui.StrokeRound(g, r, S(12), C.ControlHi, 1);
+            Ui.FillRound(g, r, Ui.R, C.CardHi); Ui.StrokeRound(g, r, Ui.R, C.ControlHi, 1);
             Ui.TextLeft(g, "SETTINGS", Ui.F(8, 1), new Rectangle(S(16), S(6), Width - S(32), S(26)), C.Faint);
             for (int i = 0; i < hits.Count; i++)
             {
                 Rectangle row = new Rectangle(S(6), S(34) + i * RowH, Width - S(12), RowH);
-                if (i == hot) Ui.FillRound(g, row, S(8), C.Control);
+                if (i == hot) Ui.FillRound(g, row, Ui.Rs, C.Control);
                 Ui.DrawIcon(g, Glyph.Settings, 11, new Rectangle(row.X + S(8), row.Y, S(24), row.Height), C.Sub);
                 Ui.TextLeft(g, hits[i].Title, Ui.F(10, 1), new Rectangle(row.X + S(40), row.Y, row.Width - S(160), row.Height), C.Text);
                 Ui.TextRight(g, hits[i].Where, Ui.F(9, 0), new Rectangle(row.Right - S(130), row.Y, S(118), row.Height), C.Faint);

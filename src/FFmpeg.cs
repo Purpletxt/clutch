@@ -17,7 +17,6 @@ namespace Clutch
         public const string PinnedVersion = "7.0.2-essentials_build";
         public const string ZipUrl = "https://github.com/GyanD/codexffmpeg/releases/download/7.0.2/ffmpeg-7.0.2-essentials_build.zip";
         public const string Sha256 = "d5308d30872b2739cf53169df61faba8639d39a19b20b91e611c177ef676f64c";
-        public const long ZipSize = 91406388;
         public const string Source = "gyan.dev";
 
         public static string Dir

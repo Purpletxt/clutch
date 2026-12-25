@@ -24,14 +24,14 @@ namespace Clutch
     static class AppInfo
     {
         public const string Name = "Clutch";
-        public const string Version = "1.0.10";
+        public const string Version = "1.1.0";
     }
 
     static class Program
     {
         public static bool DevRun;
         public static string ShotPage, ShotFile;
-        public static bool Demo, StartHidden, SelfTesting, JustUpdated, PendingUninstall, InviteRevoked;
+        public static bool Demo, StartHidden, SelfTesting, JustUpdated, PendingUninstall;
         public static Updater.Release PendingUpdate;
         public static MainForm Main_;
 
@@ -73,19 +73,13 @@ namespace Clutch
 #endif
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Setup.CleanOld();
+            Setup.CleanOld(); VoiceAddon.Sweep();
             JustUpdated = Array.IndexOf(args, "--updated") >= 0;
-            if (!DevRun)
-            {
-                Licence.State st = Licence.Check();
-                if (st != Licence.State.Ok && !ActivateWindow.Run(st)) { SingleInstance.Release(); return; }
-            }
             Main_ = new MainForm();
             Application.Run(Main_);
             Main_ = null;
             if (PendingUpdate != null) Application.Run(new UpdateWindow(PendingUpdate));
             else if (PendingUninstall) { Application.Run(new SetupWindow(true)); Setup.FinishUninstall(); }
-            else if (InviteRevoked && ActivateWindow.Run(Licence.State.Revoked)) { SingleInstance.Release(); try { System.Diagnostics.Process.Start(Application.ExecutablePath); } catch { } }
             SingleInstance.Release();
         }
     }
@@ -101,12 +95,23 @@ namespace Clutch
             Temp = Path.Combine(Local, "temp");
             Thumbs = Path.Combine(Local, "thumbs");
             foreach (string d in new[] { Roaming, Local, Temp, Thumbs }) try { Directory.CreateDirectory(d); } catch { }
-            try { foreach (string f in Directory.GetFiles(Temp)) File.Delete(f); } catch { }
+            try { foreach (string f in Directory.GetFiles(Temp)) try { File.Delete(f); } catch { } } catch { }
         }
 
         public static string DefaultClips()
         {
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Clutch");
+        }
+
+        static readonly object writing = new object();
+        public static void WriteSafely(string path, string text)
+        {
+            lock (writing)
+            {
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, text, Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+            }
         }
 
         public static string NewTemp(string ext)
@@ -194,8 +199,6 @@ namespace Clutch
         public bool DiscordSwitcher = true;
         public bool HoverPreviews = true;
         public bool GameChips = true;
-        public bool FoldClips = false;
-        public bool FoldFavourites = false;
         public bool AutoUpdate = true;
         public string UpdatedTo = "";
         public string ProbeKey = "";
@@ -216,10 +219,21 @@ namespace Clutch
                 }
             }
             catch (Exception ex) { Log.Error("Settings.Load", ex); }
-            if (Cur.Games == null) Cur.Games = new List<GameEntry>();
+            Settings clean = new Settings();
+            foreach (System.Reflection.FieldInfo f in typeof(Settings).GetFields())
+                if (!f.IsStatic && f.GetValue(Cur) == null) f.SetValue(Cur, f.GetValue(clean));
+            Cur.Games.RemoveAll(delegate (GameEntry g) { return g == null || string.IsNullOrEmpty(g.Exe); });
             foreach (GameEntry g in Cur.Games) g.Name = Clutch.Games.Clean(g.Name);
             if (Cur.BufferSeconds < 5) Cur.BufferSeconds = 60;
             if (Cur.BufferSeconds > 600) Cur.BufferSeconds = 600;
+            if (Cur.Quality < 0 || Cur.Quality > 2) Cur.Quality = 1;
+            if (Cur.Resolution < 0 || Cur.Resolution > 2) Cur.Resolution = 0;
+            if (Cur.CaptureMode < 0 || Cur.CaptureMode > 1) Cur.CaptureMode = 0;
+            if (Array.IndexOf(new[] { "auto", "nvenc", "amf", "qsv", "x264" }, Cur.Encoder) < 0) Cur.Encoder = "auto";
+            if (Array.IndexOf(DiscordFit.Sizes, Cur.DiscordMB) < 0) Cur.DiscordMB = 10;
+            Cur.Monitor = Math.Max(0, Cur.Monitor);
+            Cur.MicVolume = Math.Max(0, Math.Min(200, Cur.MicVolume));
+            Cur.HoldSeconds = Math.Max(0.2, Math.Min(3, Cur.HoldSeconds));
             if (Cur.Fps != 30 && Cur.Fps != 60) Cur.Fps = 60;
             if (Cur.OverlaySide < 0 || Cur.OverlaySide > 3) Cur.OverlaySide = 0;
             Cur.OverlayY = Math.Max(0, Math.Min(1, Cur.OverlayY));
@@ -229,12 +243,7 @@ namespace Clutch
         public static void Save()
         {
             if (Program.DevRun) return;
-            try
-            {
-                string tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(Cur), Encoding.UTF8);
-                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
-            }
+            try { Paths.WriteSafely(FilePath, new JavaScriptSerializer().Serialize(Cur)); }
             catch (Exception ex) { Log.Error("Settings.Save", ex); }
         }
 

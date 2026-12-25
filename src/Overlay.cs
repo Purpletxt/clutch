@@ -49,7 +49,7 @@ namespace Clutch
         const int InMs = 280, HoldMs = 2600, OutMs = 220;
         int hold = HoldMs;
         static int S(float v) { return Ui.S(v); }
-        static int Pad { get { return S(22); } }
+        public static int Pad { get { return S(2); } }
 
         public SavedOverlay()
         {
@@ -75,14 +75,20 @@ namespace Clutch
         }
 
         public static void Pop(string title, string detail, bool ok, Rectangle screen) { Pop(title, detail, ok, screen, 0); }
+        public static void Clipped(string game, double seconds, Rectangle screen) { Ready().Show("Clipped", game, Library.NiceTime(seconds), true, screen, 0); }
 
         public static void Pop(string title, string detail, bool ok, Rectangle screen, int holdMs)
         {
-            if (current == null || current.IsDisposed) current = new SavedOverlay();
-            current.Show(title, detail, ok, screen, holdMs);
+            Ready().Show(title, detail, null, ok, screen, holdMs);
         }
 
-        void Show(string title, string detail, bool ok, Rectangle scr, int holdMs)
+        static SavedOverlay Ready()
+        {
+            if (current == null || current.IsDisposed) current = new SavedOverlay();
+            return current;
+        }
+
+        void Show(string title, string detail, string badge, bool ok, Rectangle scr, int holdMs)
         {
             bool showing = phase == 1 || phase == 2;
             int was = side;
@@ -90,7 +96,7 @@ namespace Clutch
             along = side == NoticeSpot.Top || side == NoticeSpot.Bottom ? Settings.Cur.OverlayX : Settings.Cur.OverlayY;
             if (was != side) showing = false;
             hold = holdMs > 0 ? holdMs : HoldMs;
-            FreeCard(); card = Render(title, detail, ok, holdMs > 0); cardBits = card.GetHbitmap(Color.FromArgb(0));
+            FreeCard(); card = Render(title, detail, badge, ok, holdMs > 0); cardBits = card.GetHbitmap(Color.FromArgb(0));
             if (!IsHandleCreated) CreateHandle();
             if (showing && phase == 2) { phaseStart = DateTime.Now; Place(1); }
             else { phase = 1; phaseStart = DateTime.Now; Place(0); }
@@ -122,7 +128,7 @@ namespace Clutch
         void Place(double amount)
         {
             if (card == null) return;
-            Point f = Final, off = NoticeSpot.Offset(side, S(36));
+            Point f = Final, off = NoticeSpot.Offset(side, S(20));
             double back = 1 - amount;
             Native.POINT dst = new Native.POINT(f.X + (int)Math.Round(off.X * back), f.Y + (int)Math.Round(off.Y * back)), src = new Native.POINT(0, 0);
             Native.SIZE size = new Native.SIZE(card.Width, card.Height);
@@ -133,68 +139,73 @@ namespace Clutch
             Native.SelectObject(memDc, old); Native.DeleteDC(memDc); Native.ReleaseDC(IntPtr.Zero, screenDc);
         }
 
-        public static Bitmap Render(string title, string detail, bool ok, bool wrap)
+        public static Bitmap Render(string title, string detail, string badge, bool ok, bool wrap)
         {
-            int pad = Pad, h = S(74), icon = S(46), inner = S(14), tx = inner + icon + S(14), dh = S(22);
-            using (Font ft = new Font(Ui.BoldFont, 13.5f * Ui.Scale, FontStyle.Bold, GraphicsUnit.Point))
-            using (Font fd = new Font(Ui.TextFont, 9.5f * Ui.Scale, FontStyle.Regular, GraphicsUnit.Point))
+            bool row = badge != null;
+            int pad = Pad, side = S(14), mark = S(18), gap = S(12), tx = side + mark + gap, h = row ? S(44) : S(60);
+            Font ft = Ui.F(10.5f, 4), fd = Ui.F(9.5f, 0), fb = Ui.F(9, 1);
+            using (StringFormat one = new StringFormat(StringFormat.GenericTypographic))
+            using (StringFormat many = new StringFormat(StringFormat.GenericTypographic))
             {
-                int w;
+                one.FormatFlags |= StringFormatFlags.NoWrap; one.Trimming = StringTrimming.EllipsisCharacter; one.LineAlignment = StringAlignment.Center;
+                many.FormatFlags &= ~StringFormatFlags.LineLimit; many.Trimming = StringTrimming.EllipsisWord;
+                int tw, dw, bw = 0, dh = S(18), w;
                 using (Bitmap probe = new Bitmap(1, 1)) using (Graphics pg = Graphics.FromImage(probe))
                 {
-                    int tw = (int)Math.Ceiling(Math.Max(pg.MeasureString(title, ft).Width, pg.MeasureString(detail, fd).Width));
-                    w = Math.Min(S(wrap ? 460 : 420), Math.Max(S(250), tx + tw + S(26)));
-                    if (wrap)
+                    pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    tw = Wide(pg, title, ft); dw = Wide(pg, detail, fd);
+                    if (row)
                     {
-                        dh = (int)Math.Ceiling(Math.Min(pg.MeasureString(detail, fd, w - tx - S(18)).Height, fd.GetHeight(pg) * 4 + 2));
-                        h = Math.Max(S(74), S(16) + S(30) + dh + S(16));
+                        bw = Wide(pg, badge, fb) + S(14); dw = Math.Min(dw, S(220));
+                        w = tx + tw + (dw > 0 ? S(10) + dw : 0) + S(14) + bw + S(10);
+                    }
+                    else
+                    {
+                        w = Math.Min(S(wrap ? 380 : 420), Math.Max(S(200), tx + Math.Max(tw, dw) + S(18)));
+                        if (wrap)
+                        {
+                            dh = (int)Math.Ceiling(Math.Min(pg.MeasureString(detail, fd, w - tx - S(18), many).Height, fd.GetHeight(pg) * 4 + 2));
+                            h = S(12) + S(20) + S(2) + dh + S(13);
+                        }
                     }
                 }
                 Bitmap bmp = new Bitmap(w + pad * 2, h + pad * 2, PixelFormat.Format32bppPArgb);
                 using (Graphics g = Graphics.FromImage(bmp))
+                using (SolidBrush text = new SolidBrush(C.Text)) using (SolidBrush sub = new SolidBrush(C.Sub))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.Clear(Color.Transparent);
-                    float rad = S(18);
-                    for (int i = 0; i < 9; i++)
+                    RectangleF cr = new RectangleF(pad + 0.5f, pad + 0.5f, w - 1, h - 1);
+                    Ui.FillRound(g, cr, Ui.R, C.Panel);
+                    Ui.StrokeRound(g, cr, Ui.R, C.Stroke, 1);
+                    int line = row ? h : S(20), top = pad + (row ? 0 : S(11));
+                    Rectangle mr = new Rectangle(pad + side, top + (line - mark) / 2, mark, mark);
+                    if (ok) Ui.DrawLogo(g, mr);
+                    else { int d = S(8); using (SolidBrush red = new SolidBrush(C.Live)) g.FillEllipse(red, mr.X + (mark - d) / 2, mr.Y + (mark - d) / 2, d, d); }
+                    if (row)
                     {
-                        float grow = pad * (i + 1) / 10f;
-                        RectangleF sr = new RectangleF(pad - grow, pad - grow + S(5), w + grow * 2, h + grow * 2);
-                        using (GraphicsPath sp = Ui.Round(sr, rad + grow)) using (SolidBrush sb = new SolidBrush(Color.FromArgb(9 - i, 0, 0, 0))) g.FillPath(sb, sp);
+                        g.DrawString(title, ft, text, new RectangleF(pad + tx, top, tw + S(2), h), one);
+                        g.DrawString(detail, fd, sub, new RectangleF(pad + tx + tw + S(10), top, dw + 1, h), one);
+                        Rectangle br = new Rectangle(pad + w - S(10) - bw, pad + (h - S(24)) / 2, bw, S(24));
+                        Ui.FillRound(g, br, Ui.Rs, C.Control);
+                        one.Alignment = StringAlignment.Center;
+                        g.DrawString(badge, fb, text, br, one);
                     }
-                    RectangleF cr = new RectangleF(pad, pad, w, h);
-                    using (GraphicsPath p = Ui.Round(cr, rad))
+                    else
                     {
-                        using (LinearGradientBrush lg = new LinearGradientBrush(cr, Color.FromArgb(250, 32, 28, 48), Color.FromArgb(250, 20, 18, 30), 90f)) g.FillPath(lg, p);
-                        Region keep = g.Clip; g.SetClip(p, CombineMode.Intersect);
-                        RectangleF glow = new RectangleF(pad - S(30), pad - S(40), S(150), h + S(80));
-                        using (GraphicsPath gp = new GraphicsPath())
-                        {
-                            gp.AddEllipse(glow);
-                            using (PathGradientBrush pb = new PathGradientBrush(gp)) { pb.CenterColor = Color.FromArgb(ok ? 70 : 50, ok ? C.Accent : C.Warn); pb.SurroundColors = new[] { Color.FromArgb(0, C.Accent) }; g.FillPath(pb, gp); }
-                        }
-                        g.Clip = keep;
-                        using (Pen edge = new Pen(Color.FromArgb(40, 255, 255, 255), 1)) g.DrawPath(edge, p);
+                        int room = w - tx - S(18);
+                        g.DrawString(title, ft, text, new RectangleF(pad + tx, top, room + S(4), line), one);
+                        g.DrawString(detail, fd, sub, new RectangleF(pad + tx, top + line + S(2), room + S(2), wrap ? dh + S(4) : dh), wrap ? many : one);
                     }
-                    Rectangle ir = new Rectangle(pad + inner, pad + (h - icon) / 2, icon, icon);
-                    using (GraphicsPath ip = Ui.Round(ir, S(12)))
-                    using (LinearGradientBrush ib = new LinearGradientBrush(ir, ok ? C.AccentHi : C.Warn, ok ? C.Accent : Color.FromArgb(200, 120, 30), 45f)) g.FillPath(ib, ip);
-                    if (ok) Ui.DrawIcon(g, Glyph.Check, 16, ir, Color.White);
-                    else Ui.DrawIcon(g, Glyph.Warning, 15, ir, Color.White);
-                    StringFormat sf = new StringFormat(StringFormatFlags.NoWrap); sf.Trimming = StringTrimming.EllipsisCharacter;
-                    StringFormat wf = new StringFormat(); wf.Trimming = StringTrimming.EllipsisWord;
-                    float ty = wrap ? pad + (h - S(30) - dh) / 2f : pad + h / 2f - S(27);
-                    using (SolidBrush b = new SolidBrush(Color.White))
-                        g.DrawString(title, ft, b, new RectangleF(pad + tx, ty, w - tx - S(14), S(30)), sf);
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(205, 200, 222)))
-                        g.DrawString(detail, fd, b, new RectangleF(pad + tx, wrap ? ty + S(30) : pad + h / 2f + S(3), w - tx - S(18), dh), wrap ? wf : sf);
                 }
                 return bmp;
             }
         }
 
-        public static Bitmap Sample() { return Render("Clipped!", "Clipped Counter-Strike 2  \u00B7  60s", true, false); }
+        static int Wide(Graphics g, string s, Font f) { return s.Length == 0 ? 0 : (int)Math.Ceiling(g.MeasureString(s, f, int.MaxValue, StringFormat.GenericTypographic).Width) + 1; }
+
+        public static Bitmap Sample() { return Render("Clipped", "Counter-Strike 2", "1:00", true, false); }
 
         void FreeCard()
         {
@@ -220,7 +231,7 @@ namespace Clutch
         public static bool NoBackdrop;
 #endif
         static int S(float v) { return Ui.S(v); }
-        static int Pad { get { return S(22); } }
+        static int Pad { get { return SavedOverlay.Pad; } }
 
         public OverlayEditor(Rectangle scr)
         {
@@ -237,7 +248,7 @@ namespace Clutch
                 using (Graphics g = Graphics.FromImage(backdrop))
                 {
                     g.CopyFromScreen(scr.Location, Point.Empty, scr.Size);
-                    using (SolidBrush dim = new SolidBrush(Color.FromArgb(150, 8, 8, 12))) g.FillRectangle(dim, 0, 0, scr.Width, scr.Height);
+                    using (SolidBrush dim = new SolidBrush(Color.FromArgb(160, 0, 0, 0))) g.FillRectangle(dim, 0, 0, scr.Width, scr.Height);
                 }
             }
             catch { backdrop = null; }
@@ -261,7 +272,7 @@ namespace Clutch
             Controls.Add(save); Controls.Add(cancel);
             int bw = S(110), bh = S(40), cx = scr.Width / 2;
             cancel.SetBounds(cx + S(6), scr.Height / 2 + S(44), bw, bh); save.SetBounds(cx - S(6) - bw, scr.Height / 2 + S(44), bw, bh);
-            foreach (Btn b in new[] { save, cancel }) b.BackColor = Color.FromArgb(20, 19, 28);
+            foreach (Btn b in new[] { save, cancel }) b.BackColor = Color.Black;
         }
 
         Size CardSize { get { return new Size(sample.Width - Pad * 2, sample.Height - Pad * 2); } }
@@ -308,7 +319,7 @@ namespace Clutch
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; Ui.Prep(g);
-            if (backdrop != null) g.DrawImageUnscaled(backdrop, 0, 0); else g.Clear(Color.FromArgb(14, 13, 20));
+            if (backdrop != null) g.DrawImageUnscaled(backdrop, 0, 0); else g.Clear(Color.Black);
             int m = NoticeSpot.Margin / 2;
             using (Pen guide = new Pen(Color.FromArgb(60, 255, 255, 255), 1) { DashStyle = DashStyle.Dash })
                 g.DrawRectangle(guide, m, m, screen.Width - m * 2 - 1, screen.Height - m * 2 - 1);
@@ -323,7 +334,7 @@ namespace Clutch
             g.DrawImageUnscaled(sample, r.X - Pad, r.Y - Pad);
             Rectangle tr = new Rectangle(0, screen.Height / 2 - S(60), screen.Width, S(34));
             Ui.TextCenter(g, "Drag the notice to where you want it", Ui.F(16, 4), tr, Color.White);
-            Ui.TextCenter(g, "Any edge of the screen: left, right, top or bottom. Arrow keys pick an edge. Enter saves, Esc cancels.", Ui.F(10, 0), new Rectangle(0, tr.Bottom + S(4), screen.Width, S(24)), Color.FromArgb(205, 205, 215));
+            Ui.TextCenter(g, "Any edge of the screen: left, right, top or bottom. Arrow keys pick an edge. Enter saves, Esc cancels.", Ui.F(10, 0), new Rectangle(0, tr.Bottom + S(4), screen.Width, S(24)), C.Sub);
         }
 
         protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }

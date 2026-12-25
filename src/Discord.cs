@@ -60,7 +60,7 @@ namespace Clutch
                 }
                 catch (Exception ex) { Log.Info("Discord", ex.Message); Close(ref pipe); }
                 if (pipe != null && game.Length == 0) { Close(ref pipe); shown = null; }
-                wake.WaitOne(pipe == null && game.Length > 0 ? 15000 : Timeout.Infinite);
+                if (!wake.WaitOne(game.Length == 0 ? Timeout.Infinite : pipe == null ? 15000 : 60000)) shown = null;
             }
             Close(ref pipe);
         }

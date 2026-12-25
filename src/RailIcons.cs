@@ -90,6 +90,27 @@ namespace Clutch
                     holes();
                     g.FillEllipse(h, x + 0.35f * s, y + 0.35f * s, 0.3f * s, 0.3f * s);
                     break;
+
+                case "discord":
+                    using (GraphicsPath d = new GraphicsPath())
+                    {
+                        d.AddBezier(P(0.27f, 0.17f), P(0.35f, 0.15f), P(0.40f, 0.19f), P(0.42f, 0.23f));
+                        d.AddBezier(P(0.42f, 0.23f), P(0.47f, 0.22f), P(0.53f, 0.22f), P(0.58f, 0.23f));
+                        d.AddBezier(P(0.58f, 0.23f), P(0.60f, 0.19f), P(0.65f, 0.15f), P(0.73f, 0.17f));
+                        d.AddBezier(P(0.73f, 0.17f), P(0.88f, 0.25f), P(0.97f, 0.48f), P(0.95f, 0.70f));
+                        d.AddBezier(P(0.95f, 0.70f), P(0.89f, 0.77f), P(0.82f, 0.81f), P(0.75f, 0.83f));
+                        d.AddBezier(P(0.75f, 0.83f), P(0.72f, 0.79f), P(0.70f, 0.76f), P(0.68f, 0.73f));
+                        d.AddBezier(P(0.68f, 0.73f), P(0.56f, 0.77f), P(0.44f, 0.77f), P(0.32f, 0.73f));
+                        d.AddBezier(P(0.32f, 0.73f), P(0.30f, 0.76f), P(0.28f, 0.79f), P(0.25f, 0.83f));
+                        d.AddBezier(P(0.25f, 0.83f), P(0.18f, 0.81f), P(0.11f, 0.77f), P(0.05f, 0.70f));
+                        d.AddBezier(P(0.05f, 0.70f), P(0.03f, 0.48f), P(0.12f, 0.25f), P(0.27f, 0.17f));
+                        d.CloseFigure();
+                        g.FillPath(b, d);
+                    }
+                    holes();
+                    g.FillEllipse(h, x + 0.285f * s, y + 0.43f * s, 0.13f * s, 0.15f * s);
+                    g.FillEllipse(h, x + 0.585f * s, y + 0.43f * s, 0.13f * s, 0.15f * s);
+                    break;
             }
             g.CompositingMode = before;
         }

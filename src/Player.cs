@@ -26,6 +26,12 @@ namespace Clutch
         [PreserveSig] int SetStartStopPosition(IntPtr a, IntPtr b, IntPtr c, IntPtr d);
         [PreserveSig] int HasVideo(out int has, out int selected);
         [PreserveSig] int HasAudio(out int has, out int selected);
+        [PreserveSig] int IsProtected(out int value);
+        [PreserveSig] int GetDuration(ref Guid type, out PropVariant value);
+        [PreserveSig] int GetNumberOfStreams(out int count);
+        [PreserveSig] int GetStreamSelection(int stream, out int enabled);
+        [PreserveSig] int SetStreamSelection(int stream, int enabled);
+        [PreserveSig] int GetStreamAttribute(int stream, ref Guid key, IntPtr value);
     }
 
     [ComImport, Guid("A714590A-58AF-430a-85BF-44F5EC838D85"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -95,14 +101,32 @@ namespace Clutch
             catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; return null; }
         }
 
-        public bool Open(string file)
+        public bool Open(string file, bool silent)
         {
             IntPtr item;
             int hr = p.CreateMediaItemFromURL(file, true, IntPtr.Zero, out item);
             if (hr < 0 || item == IntPtr.Zero) { Error = "open 0x" + hr.ToString("X8"); return false; }
-            try { hr = p.SetMediaItem(item); } finally { Marshal.Release(item); }
+            try { if (silent) DropAudio(item); hr = p.SetMediaItem(item); } finally { Marshal.Release(item); }
             if (hr < 0) { Error = "set 0x" + hr.ToString("X8"); return false; }
             return true;
+        }
+
+        static void DropAudio(IntPtr item)
+        {
+            Guid majorType = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f"), audio = new Guid("73647561-0000-0010-8000-00aa00389b71");
+            IMFPMediaItem mi = (IMFPMediaItem)Marshal.GetObjectForIUnknown(item); IntPtr pv = Marshal.AllocCoTaskMem(24);
+            try
+            {
+                int n; if (mi.GetNumberOfStreams(out n) < 0) return;
+                for (int i = 0; i < n; i++)
+                {
+                    for (int k = 0; k < 24; k++) Marshal.WriteByte(pv, k, 0);
+                    if (mi.GetStreamAttribute(i, ref majorType, pv) < 0) continue;
+                    if (Marshal.ReadInt16(pv) == 72 && (Guid)Marshal.PtrToStructure(Marshal.ReadIntPtr(pv, 8), typeof(Guid)) == audio) mi.SetStreamSelection(i, 0);
+                    Native.PropVariantClear(pv);
+                }
+            }
+            finally { Marshal.FreeCoTaskMem(pv); Marshal.ReleaseComObject(mi); }
         }
 
         public int State { get { int s; return p != null && p.GetState(out s) >= 0 ? s : Empty; } }
@@ -156,7 +180,8 @@ namespace Clutch
         static bool mfBroken, wmpBroken;
         MfPlayer mf; Panel surface;
         WmpHost host;
-        string path = "";
+        string path = "", skipFor = "";
+        public bool Silent;
         readonly Lbl fallback;
         public event Action Ended;
         int lastState; bool ended;
@@ -180,7 +205,7 @@ namespace Clutch
         {
             if (mf != null || host != null) return true;
             if (Program.ShotPage != null) return false;
-            if (!mfBroken)
+            if (!mfBroken && skipFor != path)
             {
                 surface = new Panel(); surface.BackColor = Color.Black; surface.Dock = DockStyle.Fill;
                 Controls.Add(surface); surface.CreateControl();
@@ -230,15 +255,16 @@ namespace Clutch
         {
             if (pending == null) return;
             string file = pending; pending = null; ended = false;
+            if (host != null && !mfBroken && skipFor != file) ReleaseNow();
             if (!Ensure()) return;
             try
             {
                 if (mf != null)
                 {
-                    if (!mf.Open(file))
+                    if (!mf.Open(file, Silent))
                     {
                         Log.Info("Video open", "Media Foundation couldn't open the clip (" + mf.Error + "), trying Windows Media Player");
-                        ReleaseNow(); mfBroken = true; pending = file; Load(); return;
+                        ReleaseNow(); skipFor = file; pending = file; Load(); return;
                     }
                     muteUntilPaused = !pendingPlay;
                     mf.Volume = muteUntilPaused ? 0 : volume / 100f;
@@ -255,6 +281,17 @@ namespace Clutch
             catch (Exception ex) { Log.Error("Video open", ex); }
         }
         double applyPos; bool startWhenReady;
+
+        public bool HasOwnMixer { get { return mf != null && Silent; } }
+
+        public void Reload(bool silent)
+        {
+            if (Silent == silent) return;
+            Silent = silent;
+            if (path.Length == 0 || pending != null || mf == null) return;
+            bool play = Playing; pendingPos = Position; pendingPlay = play; pending = path;
+            if (Visible && IsHandleCreated) Load();
+        }
 
         protected override void OnVisibleChanged(EventArgs e)
         {
@@ -294,7 +331,7 @@ namespace Clutch
         {
             get
             {
-                if (mf != null) return mf.State == MfPlayer.Playing && !pauseWhenPlaying;
+                if (mf != null) return mf.State == MfPlayer.Playing && !pauseWhenPlaying && !muteUntilPaused;
                 try { return host != null && (int)host.P.playState == 3; } catch { return false; }
             }
         }
@@ -396,7 +433,7 @@ namespace Clutch
             if (mf != null)
             {
                 int s = mf.State;
-                if (startWhenReady) { if (s == MfPlayer.Playing) startWhenReady = false; else if (s == MfPlayer.Stopped) mf.Play(); }
+                if (startWhenReady) { if (s == MfPlayer.Playing) { startWhenReady = false; if (rate != 1) mf.Rate = rate; } else if (s == MfPlayer.Stopped) mf.Play(); }
                 if (s == MfPlayer.Playing && applyPos > 0) { mf.Position = applyPos; applyPos = 0; }
                 if (pauseWhenPlaying && s == MfPlayer.Playing && applyPos == 0) { pauseWhenPlaying = false; mf.Pause(); }
                 if (muteUntilPaused && s == MfPlayer.Paused) { muteUntilPaused = false; mf.Volume = volume / 100f; }
@@ -503,16 +540,16 @@ namespace Clutch
                 using (SolidBrush b = new SolidBrush(Color.White)) g.FillEllipse(b, px - d / 2, Height / 2f - d / 2, d, d);
                 return;
             }
-            float rad = S(10), hw = HandleW;
+            float rad = Ui.R, hw = HandleW;
             DrawStrip(g, r);
             float xi = X(In), xo = X(Out);
             using (GraphicsPath clip = Ui.Round(r, rad))
             {
-                Region before = g.Clip; g.SetClip(clip, CombineMode.Intersect);
-                using (SolidBrush dim = new SolidBrush(Color.FromArgb(200, 12, 11, 18)))
+                Region before = g.Clip;
+                using (SolidBrush dim = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
                 {
-                    g.FillRectangle(dim, r.X, r.Y, xi - r.X, r.Height);
-                    g.FillRectangle(dim, xo, r.Y, r.Right - xo, r.Height);
+                    g.SetClip(new RectangleF(r.X - 1, r.Y - 1, xi - r.X + 1, r.Height + 2)); g.FillPath(dim, clip);
+                    g.SetClip(new RectangleF(xo, r.Y - 1, r.Right - xo + 1, r.Height + 2)); g.FillPath(dim, clip);
                 }
                 g.Clip = before;
             }
@@ -520,7 +557,7 @@ namespace Clutch
             RectangleF outer = new RectangleF(xi - hw, r.Y - S(2), xo - xi + hw * 2, r.Height + S(4));
             RectangleF inner = new RectangleF(xi, r.Y + S(2), xo - xi, r.Height - S(4));
             Color frameC = drag >= 2 ? C.AccentHi : C.Accent;
-            using (GraphicsPath fp = Ui.Round(outer, S(10)))
+            using (GraphicsPath fp = Ui.Round(outer, Ui.R))
             using (GraphicsPath ip = Ui.Round(inner, S(4)))
             {
                 fp.AddPath(ip, false); fp.FillMode = FillMode.Alternate;
@@ -529,7 +566,7 @@ namespace Clutch
             for (int k = 0; k < 2; k++)
             {
                 float cx = k == 0 ? xi - hw / 2 : xo + hw / 2, cy = r.Y + r.Height / 2, a = S(4);
-                using (Pen p = new Pen(Color.White, S(2))) { p.StartCap = p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round; float dir = k == 0 ? 1 : -1; g.DrawLines(p, new[] { new PointF(cx + dir * a / 2, cy - a), new PointF(cx - dir * a / 2, cy), new PointF(cx + dir * a / 2, cy + a) }); }
+                using (Pen p = new Pen(C.AccentText, S(2))) { p.StartCap = p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round; float dir = k == 0 ? 1 : -1; g.DrawLines(p, new[] { new PointF(cx + dir * a / 2, cy - a), new PointF(cx - dir * a / 2, cy), new PointF(cx + dir * a / 2, cy + a) }); }
             }
 
             if (hoverX >= 0 && drag == 0 && hoverX >= r.X && hoverX <= r.Right)
@@ -548,8 +585,8 @@ namespace Clutch
             Font lf = Ui.F(8.5f, 5); string s = Stamp(bt);
             int bw = Ui.Measure(s, lf).Width + S(14), bh = S(20);
             Rectangle br = new Rectangle((int)Math.Max(0, Math.Min(Width - bw, bx - bw / 2f)), 0, bw, bh);
-            Ui.FillRound(g, br, bh / 2f, accent ? C.Accent : Color.White);
-            Ui.TextCenter(g, s, lf, br, accent ? Color.White : Color.FromArgb(20, 18, 30));
+            Ui.FillRound(g, br, Ui.Rs, accent ? C.Accent : C.AccentHi);
+            Ui.TextCenter(g, s, lf, br, C.AccentText);
         }
 
         static string Stamp(double s) { int m = (int)(s / 60); return m + ":" + (s - m * 60).ToString("00.0", System.Globalization.CultureInfo.InvariantCulture); }
@@ -568,25 +605,19 @@ namespace Clutch
                 using (Graphics sg = Graphics.FromImage(stripCache))
                 {
                     sg.SmoothingMode = SmoothingMode.AntiAlias; sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                    using (GraphicsPath clip = Ui.Round(new RectangleF(0, 0, want.Width, want.Height), S(10)))
+                    sg.Clear(C.Control);
+                    float fw = want.Width / (float)Math.Max(1, Strip.Count);
+                    for (int i = 0; i < Strip.Count; i++)
                     {
-                        using (SolidBrush b = new SolidBrush(C.Control)) sg.FillPath(b, clip);
-                        if (Strip.Count > 0)
-                        {
-                            float fw = want.Width / (float)Strip.Count;
-                            for (int i = 0; i < Strip.Count; i++)
-                            {
-                                Bitmap bm = Strip[i]; if (bm == null) continue;
-                                float s = Math.Max(fw / bm.Width, want.Height / (float)bm.Height), w = bm.Width * s, h = bm.Height * s;
-                                RectangleF cell = new RectangleF(i * fw, 0, fw + 1, want.Height);
-                                sg.SetClip(clip); sg.SetClip(cell, CombineMode.Intersect);
-                                sg.DrawImage(bm, cell.X + (fw - w) / 2, (want.Height - h) / 2, w, h);
-                            }
-                        }
+                        Bitmap bm = Strip[i]; if (bm == null) continue;
+                        float s = Math.Max(fw / bm.Width, want.Height / (float)bm.Height), w = bm.Width * s, h = bm.Height * s;
+                        RectangleF cell = new RectangleF(i * fw, 0, fw + 1, want.Height);
+                        sg.SetClip(cell);
+                        sg.DrawImage(bm, cell.X + (fw - w) / 2, (want.Height - h) / 2, w, h);
                     }
                 }
             }
-            g.DrawImageUnscaled(stripCache, (int)r.X, (int)r.Y);
+            using (GraphicsPath p = Ui.Round(r, Ui.R)) using (TextureBrush tb = new TextureBrush(stripCache, WrapMode.Clamp)) { tb.TranslateTransform(r.X, r.Y); g.FillPath(tb, p); }
         }
     }
 }

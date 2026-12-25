@@ -227,8 +227,10 @@ namespace Clutch
                         Post(delegate { bar.Value = total > 0 ? (float)d / total : 0; status = "Downloading\u2026  " + Library.NiceSize(d) + (total > 0 ? " of " + Library.NiceSize(total) : ""); Invalidate(StatusRect); });
                     }, delegate { return cancelled; });
                     Post(delegate { status = "Installing\u2026"; bar.SetBusy(true); Invalidate(StatusRect); });
+                    string before = Settings.Cur.UpdatedTo;
                     Settings.Cur.UpdatedTo = rel.Version; Settings.Save();
-                    Updater.Apply(file);
+                    try { Updater.Apply(file); }
+                    catch { Settings.Cur.UpdatedTo = before; Settings.Save(); throw; }
                 }
                 catch (OperationCanceledException) { err = ""; }
                 catch (Exception ex) { err = ex is WebException ? "Couldn't download the update. Check your internet connection." : ex.Message; Log.Error("Update", ex); }
@@ -279,7 +281,7 @@ namespace Clutch
         {
             base.OnPaint(e);
             DrawHeader(e.Graphics, "Updating Clutch", AppInfo.Version + "  \u2192  " + rel.Version);
-            Ui.TextLeft(e.Graphics, status, Ui.F(9.5f, failed ? 1 : 0), StatusRect, failed ? C.Warn : C.Sub);
+            Ui.TextLeft(e.Graphics, status, Ui.F(9.5f, failed ? 1 : 0), StatusRect, failed ? C.Danger : C.Sub);
         }
     }
 }

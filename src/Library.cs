@@ -63,7 +63,9 @@ namespace Clutch
                     foreach (string f in Directory.GetFiles(dir, "*.mp4"))
                     {
                         if (pendingPaths.Contains(f)) continue;
-                        Clip c; if (!old.TryGetValue(f, out c)) c = FromFile(f);
+                        Clip c;
+                        try { if (!old.TryGetValue(f, out c)) c = FromFile(f); }
+                        catch (Exception ex) { Log.Info("Library", System.IO.Path.GetFileName(f) + ": " + ex.Message); continue; }
                         Clips.Add(c);
                     }
             }
@@ -89,7 +91,7 @@ namespace Clutch
             foreach (Clip c in Clips) { ClipMeta x = new ClipMeta(); x.Game = c.Game; x.Favorite = c.Favorite; x.Duration = c.Duration; m[System.IO.Path.GetFileName(c.Path)] = x; }
             foreach (Pending p in pending) { ClipMeta x = new ClipMeta(); x.Game = p.Clip.Game; x.Favorite = p.Clip.Favorite; x.Duration = p.Clip.Duration; m[System.IO.Path.GetFileName(p.Clip.Path)] = x; }
             foreach (KeyValuePair<string, ClipMeta> kv in m) meta[kv.Key] = kv.Value;
-            try { File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(m), Encoding.UTF8); }
+            try { Paths.WriteSafely(FilePath, new JavaScriptSerializer().Serialize(Directory.Exists(Settings.Cur.Folder) ? m : meta)); }
             catch (Exception ex) { Log.Error("Library.Save", ex); }
         }
 
@@ -198,6 +200,7 @@ namespace Clutch
 
         public static void Flush(bool all)
         {
+            bool changed = all;
             for (int i = pending.Count - 1; i >= 0; i--)
             {
                 Pending p = pending[i];
@@ -208,7 +211,7 @@ namespace Clutch
                         Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(p.Clip.Path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
                     try { string t = ThumbPath(p.Clip); if (File.Exists(t)) File.Delete(t); } catch { }
                     HoverPreview.Forget(p.Clip);
-                    pending.RemoveAt(i); pendingPaths.Remove(p.Clip.Path);
+                    pending.RemoveAt(i); pendingPaths.Remove(p.Clip.Path); changed = true;
                 }
                 catch (Exception ex)
                 {
@@ -217,7 +220,7 @@ namespace Clutch
                 }
             }
             if (pending.Count == 0 && deleteTimer != null) deleteTimer.Stop();
-            Save();
+            if (changed) Save();
         }
 
         static readonly Queue<Clip> work = new Queue<Clip>();
@@ -253,9 +256,10 @@ namespace Clutch
 
         static void QueueWork()
         {
+            bool ready = FFmpeg.Ready || Program.Demo;
             lock (work)
             {
-                foreach (Clip c in Clips) if (!c.ThumbTried || c.Duration <= 0) { c.ThumbTried = true; work.Enqueue(c); }
+                foreach (Clip c in Clips) if (!c.ThumbTried || c.Duration <= 0) { c.ThumbTried = ready; work.Enqueue(c); }
                 if (work.Count > 0 && (worker == null || !worker.IsAlive)) { worker = new Thread(Work); worker.IsBackground = true; worker.Priority = ThreadPriority.BelowNormal; worker.Start(); }
             }
         }
@@ -347,7 +351,7 @@ namespace Clutch
 
         public static int RunningPid;
 
-        static int Self { get { return Process.GetCurrentProcess().Id; } }
+        static readonly int Self = Process.GetCurrentProcess().Id;
 
         public static bool Alive(int pid)
         {
@@ -506,12 +510,11 @@ namespace Clutch
         public static List<App> RunningApps()
         {
             List<App> list = new List<App>(); HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int me = Process.GetCurrentProcess().Id;
             foreach (Process p in Process.GetProcesses())
             {
                 try
                 {
-                    if (p.Id != me && p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle.Length > 0 && seen.Add(p.ProcessName)
+                    if (p.Id != Self && p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle.Length > 0 && seen.Add(p.ProcessName)
                         && p.ProcessName != "explorer" && p.ProcessName != "ApplicationFrameHost" && p.ProcessName != "TextInputHost" && p.ProcessName != "SystemSettings")
                     {
                         App a = new App(); a.Exe = p.ProcessName + ".exe"; a.Name = Friendly(p); a.Title = p.MainWindowTitle; a.Path = ExePath(p.Id); list.Add(a);

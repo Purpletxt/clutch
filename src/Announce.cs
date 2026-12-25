@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -10,7 +11,23 @@ namespace Clutch
 {
     static class Announce
     {
+        const string PublicKey = "RUNTMSAAAAAO8mriuHhJLBVjOockR1efGCK28MuylKTlJxJUPtRsZnVe8DrqppILQ0H+UyfAlNMheB6g8MstP/4vKng9ahLw";
+#if DEV
+        public static string TestKey;
+#else
+        const string TestKey = null;
+#endif
         public static string Id = "", Title = "", Message = "";
+
+        static bool Verify(byte[] data, byte[] sig)
+        {
+            try
+            {
+                using (CngKey k = CngKey.Import(Convert.FromBase64String(TestKey ?? PublicKey), CngKeyBlobFormat.EccPublicBlob))
+                using (ECDsaCng e = new ECDsaCng(k)) { e.HashAlgorithm = CngAlgorithm.Sha256; return e.VerifyData(data, sig); }
+            }
+            catch (Exception ex) { Log.Info("Announcement", ex.Message); return false; }
+        }
 
         static string Url
         {
@@ -58,7 +75,7 @@ namespace Clutch
             if (!text.StartsWith("clutch-announce-1\n") || at < 0) return false;
             string body = text.Substring(0, at);
             byte[] sig; try { sig = Convert.FromBase64String(text.Substring(at + 4).Trim()); } catch { return false; }
-            if (!Licence.Verify(Encoding.UTF8.GetBytes(body), sig)) return false;
+            if (!Verify(Encoding.UTF8.GetBytes(body), sig)) return false;
             string expires = "";
             foreach (string l in body.Split('\n'))
             {
@@ -80,5 +97,4 @@ namespace Clutch
             return true;
         }
     }
-
 }

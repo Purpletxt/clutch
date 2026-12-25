@@ -70,6 +70,12 @@ namespace Clutch
         void GetNextPacketSize(out int frames);
     }
 
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+    }
+
     class AudioDevice { public string Id = "", Name = ""; }
 
     static class AudioDevices
@@ -117,10 +123,10 @@ namespace Clutch
     class AudioSource
     {
         public readonly bool Loopback; public readonly string Label;
-        string deviceId; int seconds;
-        Thread thread; volatile bool running;
-        readonly object gate = new object();
-        short[] ring; long written; int capacity; double t0 = -1; public int Rate;
+        readonly object control = new object(), gate = new object();
+        string deviceId = "", lastProblem = ""; int seconds, targetPid; bool exclude;
+        Thread thread; volatile bool running; volatile int session;
+        short[] ring; long written; int capacity, dry; double t0 = -1; public int Rate;
         public volatile float Level;
         public volatile string Error = "";
         public volatile string DeviceName = "";
@@ -128,135 +134,232 @@ namespace Clutch
         public AudioSource(bool loopback, string label) { Loopback = loopback; Label = label; }
 
         public bool Running { get { return running; } }
+        bool Live(int id) { return running && session == id; }
 
-        int targetPid; bool exclude;
-        public int Pid { get { return targetPid; } }
+        public void StartProcess(int pid, bool excludeTree, int bufferSeconds) { Begin("", pid, excludeTree, bufferSeconds + 10); }
+        public void Start(string id, int bufferSeconds) { Begin(id ?? "", 0, false, bufferSeconds + 10); }
 
-        public void StartProcess(int pid, bool excludeTree, int bufferSeconds)
+        void Begin(string id, int pid, bool excludeTree, int keepSeconds)
         {
-            Stop();
-            targetPid = pid; exclude = excludeTree; deviceId = ""; seconds = bufferSeconds + 10;
-            running = true; Error = "";
-            thread = new Thread(Loop); thread.IsBackground = true; thread.Name = "Audio " + Label;
-            thread.SetApartmentState(ApartmentState.MTA);
-            thread.Priority = ThreadPriority.AboveNormal;
-            thread.Start();
+            lock (control)
+            {
+                bool sameKind = running && seconds == keepSeconds && targetPid == 0 && pid == 0;
+                if (running && thread != null && thread.IsAlive && deviceId == id && targetPid == pid && exclude == excludeTree && seconds == keepSeconds) return;
+                End(sameKind);
+                deviceId = id; targetPid = pid; exclude = excludeTree; seconds = keepSeconds;
+                Error = ""; lastProblem = ""; dry = 0; running = true;
+                int mine = ++session;
+                thread = new Thread(delegate () { Loop(mine); }); thread.IsBackground = true; thread.Name = "Audio " + Label;
+                thread.SetApartmentState(ApartmentState.MTA);
+                thread.Priority = ThreadPriority.AboveNormal;
+                thread.Start();
+            }
+        }
+
+        public void Stop() { lock (control) if (running) End(false); }
+
+        void End(bool keepHistory)
+        {
+            running = false; session++;
+            if (thread != null) { thread.Join(1500); thread = null; }
+            if (!keepHistory) lock (gate) { ring = null; written = 0; t0 = -1; Rate = 0; }
+            Level = 0;
         }
 
         public bool Covers(double t) { lock (gate) return ring != null && t0 >= 0 && t0 <= t + 0.25; }
 
-        public void Start(string id, int bufferSeconds)
-        {
-            Stop();
-            targetPid = 0;
-            deviceId = id ?? ""; seconds = bufferSeconds + 10;
-            running = true; Error = "";
-            thread = new Thread(Loop); thread.IsBackground = true; thread.Name = "Audio " + Label;
-            thread.SetApartmentState(ApartmentState.MTA);
-            thread.Priority = ThreadPriority.AboveNormal;
-            thread.Start();
-        }
-
-        public void Stop()
-        {
-            running = false;
-            if (thread != null) { thread.Join(1500); thread = null; }
-            lock (gate) { ring = null; written = 0; t0 = -1; Rate = 0; }
-            Level = 0;
-        }
-
         static double Now() { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }
 
-        void Loop()
+        void Loop(int id)
         {
-            while (running)
+            int failures = 0;
+            while (Live(id))
             {
-                try { if (targetPid != 0) ProcessSession(); else CaptureSession(); }
+                int wait = 50;
+                try { if (targetPid != 0) ProcessSession(id); else CaptureSession(id); failures = 0; }
                 catch (Exception ex)
                 {
+                    if (!Live(id)) return;
                     Error = ex.Message; Level = 0;
-                    Log.Info("Audio " + Label, ex.Message);
+                    if (ex.Message != lastProblem) { lastProblem = ex.Message; Log.Info("Audio " + Label, ex.Message); }
+                    wait = Math.Min(2000, 200 * ++failures);
                 }
-                for (int i = 0; i < 20 && running; i++) Thread.Sleep(50);
+                for (int i = 0; i < wait && Live(id); i += 50) Thread.Sleep(50);
             }
         }
 
-        unsafe void CaptureSession()
+        static bool IsActive(IMMDevice d) { int state; d.GetState(out state); return state == 1; }
+
+        static IMMDevice Chosen(IMMDeviceEnumerator en, string id)
+        {
+            if (id == "") return null;
+            IMMDevice d = null;
+            try { en.GetDevice(id, out d); if (IsActive(d)) return d; } catch { }
+            if (d != null) Marshal.ReleaseComObject(d);
+            return null;
+        }
+
+        static string DefaultId(IMMDeviceEnumerator en, int flow)
+        {
+            IMMDevice d; en.GetDefaultAudioEndpoint(flow, 0, out d);
+            try { string id; d.GetId(out id); return id; } finally { Marshal.ReleaseComObject(d); }
+        }
+
+        void Prepare(int id, int rate)
+        {
+            lock (gate)
+            {
+                if (!Live(id)) return;
+                if (ring != null && Rate == rate) return;
+                int cap = rate * seconds; short[] next = new short[cap * 2]; long count = 0; double start = -1;
+                if (ring != null && t0 >= 0 && written > 0)
+                {
+                    long oldest = Math.Max(0, written - capacity), have = written - oldest;
+                    double step = Rate / (double)rate;
+                    count = Math.Min(cap, (long)(have / step)); start = t0 + oldest / (double)Rate;
+                    for (long i = 0; i < count; i++)
+                    {
+                        double at = i * step; long a = (long)at, b = Math.Min(have - 1, a + 1); float mix = (float)(at - a);
+                        long sa = (oldest + a) % capacity * 2, sb = (oldest + b) % capacity * 2;
+                        next[i * 2] = (short)(ring[sa] + (ring[sb] - ring[sa]) * mix);
+                        next[i * 2 + 1] = (short)(ring[sa + 1] + (ring[sb + 1] - ring[sa + 1]) * mix);
+                    }
+                }
+                ring = next; capacity = cap; written = count; t0 = start; Rate = rate;
+            }
+        }
+
+        static bool TimeOf(int flags, long qpc, int frames, int rate, out double t)
+        {
+            double now = Now(); t = qpc / 1e7;
+            if ((flags & 4) == 0 && qpc != 0 && Math.Abs(now - t) < 1) return true;
+            t = now - frames / (double)rate; return false;
+        }
+
+        static void Downmix(int channels, int mask, out float[] left, out float[] right)
+        {
+            left = new float[channels]; right = new float[channels];
+            if (channels == 1) { left[0] = right[0] = 1; return; }
+            int set = 0; for (int b = 0; b < 32; b++) if ((mask >> b & 1) != 0) set++;
+            if (channels == 2 || set != channels) { left[0] = 1; right[1] = 1; return; }
+            int c = 0;
+            for (int b = 0; b < 32 && c < channels; b++)
+            {
+                if ((mask >> b & 1) == 0) continue;
+                switch (1 << b)
+                {
+                    case 0x1: left[c] = 1; break;
+                    case 0x2: right[c] = 1; break;
+                    case 0x4: left[c] = right[c] = 0.6f; break;
+                    case 0x10: case 0x200: left[c] = 0.5f; break;
+                    case 0x20: case 0x400: right[c] = 0.5f; break;
+                    case 0x40: left[c] = 0.6f; break;
+                    case 0x80: right[c] = 0.6f; break;
+                    case 0x100: left[c] = right[c] = 0.35f; break;
+                }
+                c++;
+            }
+        }
+
+        unsafe void CaptureSession(int id)
         {
             IMMDeviceEnumerator en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
-            IMMDevice dev = null; IAudioClient ac = null; IAudioCaptureClient cap = null;
+            IMMDevice dev = null; IAudioClient ac = null; IAudioCaptureClient cap = null; IAudioMeterInformation meter = null;
             int flow = Loopback ? 0 : 1;
             try
             {
-                if (deviceId == "") en.GetDefaultAudioEndpoint(flow, 0, out dev);
-                else en.GetDevice(deviceId, out dev);
+                dev = Chosen(en, deviceId);
+                bool usingDefault = dev == null;
+                if (usingDefault) en.GetDefaultAudioEndpoint(flow, 0, out dev);
                 string usedId; dev.GetId(out usedId);
-                DeviceName = AudioDevices.FriendlyName(dev);
+                string name = AudioDevices.FriendlyName(dev);
+                DeviceName = usingDefault && deviceId != "" ? name + " (your chosen device isn't connected)" : name;
 
                 Guid iidClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"); object o;
                 dev.Activate(ref iidClient, 23, IntPtr.Zero, out o); ac = (IAudioClient)o;
                 IntPtr fmt; ac.GetMixFormat(out fmt);
-                int tag = Marshal.ReadInt16(fmt) & 0xFFFF, ch = Marshal.ReadInt16(fmt, 2), rate = Marshal.ReadInt32(fmt, 4);
-                int block = Marshal.ReadInt16(fmt, 12), bits = Marshal.ReadInt16(fmt, 14);
-                bool isFloat = tag == 3;
-                if (tag == 0xFFFE) { byte[] g = new byte[16]; Marshal.Copy(fmt + 24, g, 0, 16); isFloat = new Guid(g) == new Guid("00000003-0000-0010-8000-00aa00389b71"); }
-                try { ac.Initialize(0, Loopback ? 0x00020000 : 0, 2000000, 0, fmt, IntPtr.Zero); }
+                int ch, rate, block, bits, mask = 0; bool isFloat;
+                try
+                {
+                    int tag = Marshal.ReadInt16(fmt) & 0xFFFF;
+                    ch = Marshal.ReadInt16(fmt, 2); rate = Marshal.ReadInt32(fmt, 4); block = Marshal.ReadInt16(fmt, 12); bits = Marshal.ReadInt16(fmt, 14);
+                    isFloat = tag == 3;
+                    if (tag == 0xFFFE)
+                    {
+                        byte[] g = new byte[16]; Marshal.Copy(fmt + 24, g, 0, 16); mask = Marshal.ReadInt32(fmt, 20);
+                        isFloat = new Guid(g) == new Guid("00000003-0000-0010-8000-00aa00389b71");
+                    }
+                    ac.Initialize(0, Loopback ? 0x00020000 : 0, 5000000, 0, fmt, IntPtr.Zero);
+                }
                 finally { Marshal.FreeCoTaskMem(fmt); }
                 Guid iidCap = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
                 ac.GetService(ref iidCap, out o); cap = (IAudioCaptureClient)o;
+                if (Loopback)
+                    try { Guid iidMeter = new Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"); dev.Activate(ref iidMeter, 23, IntPtr.Zero, out o); meter = (IAudioMeterInformation)o; } catch { }
 
-                lock (gate)
-                {
-                    if (ring == null || Rate != rate) { capacity = rate * seconds; ring = new short[capacity * 2]; written = 0; t0 = -1; Rate = rate; }
-                }
-                ac.Start(); Error = "";
+                Prepare(id, rate);
+                ac.Start(); Error = ""; lastProblem = "";
+                float[] gl, gr; Downmix(ch, mask, out gl, out gr);
                 short[] tmp = new short[0];
-                double lastDefaultCheck = Now(); float peak = 0; double peakAt = Now();
+                float peak = 0;
+                double peakAt = Now(), deviceCheck = peakAt, meterCheck = peakAt, packetAt = peakAt, heardAt = peakAt, missing = 0;
 
-                while (running)
+                while (Live(id))
                 {
                     Thread.Sleep(10);
                     int packet; cap.GetNextPacketSize(out packet);
-                    while (packet > 0 && running)
+                    double now = Now();
+                    while (packet > 0 && Live(id))
                     {
                         IntPtr data; int frames, flags; long devPos, qpc;
                         cap.GetBuffer(out data, out frames, out flags, out devPos, out qpc);
-                        double t = (flags & 4) != 0 || qpc == 0 ? Now() : qpc / 1e7;
+                        double t; bool exact = TimeOf(flags, qpc, frames, rate, out t);
                         if (tmp.Length < frames * 2) tmp = new short[frames * 2];
-                        bool silent = (flags & 2) != 0;
-                        byte* p = (byte*)data;
-                        for (int f = 0; f < frames; f++)
+                        if ((flags & 2) != 0) Array.Clear(tmp, 0, frames * 2);
+                        else
                         {
-                            float l = 0, r = 0;
-                            if (!silent)
+                            byte* p = (byte*)data;
+                            for (int f = 0; f < frames; f++, p += block)
                             {
-                                byte* fp = p + f * block;
-                                float s0 = Sample(fp, 0, bits, isFloat), s1 = ch > 1 ? Sample(fp, 1, bits, isFloat) : s0;
-                                l = s0; r = s1;
-                                if (ch >= 3) { float c = Sample(fp, 2, bits, isFloat) * 0.6f; l += c; r += c; }
-                                if (ch >= 6) { l += Sample(fp, 4, bits, isFloat) * 0.5f; r += Sample(fp, 5, bits, isFloat) * 0.5f; }
+                                float l = 0, r = 0;
+                                for (int c = 0; c < ch; c++)
+                                {
+                                    if (gl[c] == 0 && gr[c] == 0) continue;
+                                    float s = Sample(p, c, bits, isFloat); l += s * gl[c]; r += s * gr[c];
+                                }
+                                float a = Math.Max(Math.Abs(l), Math.Abs(r)); if (a > peak) peak = a;
+                                tmp[f * 2] = Clamp(l); tmp[f * 2 + 1] = Clamp(r);
                             }
-                            float a = Math.Max(Math.Abs(l), Math.Abs(r)); if (a > peak) peak = a;
-                            tmp[f * 2] = Clamp(l); tmp[f * 2 + 1] = Clamp(r);
                         }
                         cap.ReleaseBuffer(frames);
-                        Put(tmp, frames, t);
+                        Put(id, tmp, frames, t, exact);
+                        packetAt = now;
+                        if (peak > 0) heardAt = now;
                         cap.GetNextPacketSize(out packet);
                     }
-                    double now = Now();
                     if (now - peakAt > 0.1) { Level = Math.Min(1f, peak); peak = 0; peakAt = now; }
-                    if (deviceId == "" && now - lastDefaultCheck > 2)
+                    double patience = Math.Min(60, (Loopback ? 3 : 5) * (1 + dry));
+                    if (Loopback ? now - heardAt < 0.5 : now - packetAt < 0.5) { if (now - deviceCheck > 1) dry = 0; }
+                    else if (!Loopback && now - packetAt > patience) { dry++; Log.Info("Audio " + Label, "No sound data from " + name + ", reconnecting"); break; }
+                    if (meter != null && now - meterCheck > 0.5)
                     {
-                        lastDefaultCheck = now;
-                        IMMDevice def; en.GetDefaultAudioEndpoint(flow, 0, out def);
-                        string defId; def.GetId(out defId); Marshal.ReleaseComObject(def);
-                        if (defId != usedId) break;
+                        float loud; bool playing = meter.GetPeakValue(out loud) >= 0 && loud > 0.002f;
+                        missing = playing && now - heardAt > 0.5 ? missing + (now - meterCheck) : 0;
+                        meterCheck = now;
+                        if (missing > patience) { dry++; Log.Info("Audio " + Label, name + " is playing but nothing was captured, reconnecting"); break; }
+                    }
+                    if (now - deviceCheck > 2)
+                    {
+                        deviceCheck = now;
+                        if (usingDefault && DefaultId(en, flow) != usedId) break;
+                        if (usingDefault && deviceId != "") { IMMDevice back = Chosen(en, deviceId); if (back != null) { Marshal.ReleaseComObject(back); break; } }
                     }
                 }
                 ac.Stop();
             }
             finally
             {
+                if (meter != null) Marshal.ReleaseComObject(meter);
                 if (cap != null) Marshal.ReleaseComObject(cap);
                 if (ac != null) Marshal.ReleaseComObject(ac);
                 if (dev != null) Marshal.ReleaseComObject(dev);
@@ -264,44 +367,41 @@ namespace Clutch
             }
         }
 
-        void ProcessSession()
+        void ProcessSession(int id)
         {
+            const int rate = 48000;
             IAudioClient ac = ProcessLoopback.Activate(targetPid, exclude);
             IAudioCaptureClient cap = null; IntPtr fmt = IntPtr.Zero;
             AutoResetEvent ready = new AutoResetEvent(false);
             try
             {
-                int rate = 48000;
                 fmt = Marshal.AllocCoTaskMem(18);
                 Marshal.WriteInt16(fmt, 0, 1); Marshal.WriteInt16(fmt, 2, 2); Marshal.WriteInt32(fmt, 4, rate); Marshal.WriteInt32(fmt, 8, rate * 4);
                 Marshal.WriteInt16(fmt, 12, 4); Marshal.WriteInt16(fmt, 14, 16); Marshal.WriteInt16(fmt, 16, 0);
-                ac.Initialize(0, 0x00020000 | 0x00040000 | 0x08000000 | unchecked((int)0x80000000), 2000000, 0, fmt, IntPtr.Zero);
+                ac.Initialize(0, 0x00020000 | 0x00040000 | 0x08000000 | unchecked((int)0x80000000), 5000000, 0, fmt, IntPtr.Zero);
                 ac.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle());
                 Guid iidCap = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"); object o;
                 ac.GetService(ref iidCap, out o); cap = (IAudioCaptureClient)o;
                 DeviceName = exclude ? "Other apps" : "Game";
-                lock (gate)
-                {
-                    if (ring == null || Rate != rate) { capacity = rate * seconds; ring = new short[capacity * 2]; written = 0; t0 = -1; Rate = rate; }
-                }
-                ac.Start(); Error = "";
+                Prepare(id, rate);
+                ac.Start(); Error = ""; lastProblem = "";
                 short[] tmp = new short[0];
                 float peak = 0; double peakAt = Now();
-                while (running)
+                while (Live(id))
                 {
                     ready.WaitOne(100);
                     int packet; cap.GetNextPacketSize(out packet);
-                    while (packet > 0 && running)
+                    while (packet > 0 && Live(id))
                     {
                         IntPtr data; int frames, flags; long devPos, qpc;
                         cap.GetBuffer(out data, out frames, out flags, out devPos, out qpc);
-                        double t = (flags & 4) != 0 || qpc == 0 ? Now() : qpc / 1e7;
+                        double t; bool exact = TimeOf(flags, qpc, frames, rate, out t);
                         if (tmp.Length < frames * 2) tmp = new short[frames * 2];
                         if ((flags & 2) != 0) Array.Clear(tmp, 0, frames * 2);
                         else Marshal.Copy(data, tmp, 0, frames * 2);
                         cap.ReleaseBuffer(frames);
                         for (int i = 0; i < frames * 2; i += 8) { float a = Math.Abs(tmp[i] / 32768f); if (a > peak) peak = a; }
-                        Put(tmp, frames, t);
+                        Put(id, tmp, frames, t, exact);
                         cap.GetNextPacketSize(out packet);
                     }
                     double now = Now();
@@ -329,21 +429,21 @@ namespace Clutch
 
         static short Clamp(float v) { v *= 32767f; return (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
-        void Put(short[] src, int frames, double t)
+        void Put(int id, short[] src, int frames, double t, bool exact)
         {
             lock (gate)
             {
-                if (ring == null) return;
+                if (ring == null || !Live(id)) return;
                 if (t0 < 0) t0 = t - (double)written / Rate;
                 long expected = (long)Math.Round((t - t0) * Rate);
                 int skip = 0;
-                if (expected > written + Rate / 50)
+                if (expected > written + (exact ? Rate / 50 : Rate / 8))
                 {
                     long gap = Math.Min(expected - written, capacity);
                     for (long i = 0; i < gap; i++) { long slot = (written + i) % capacity; ring[slot * 2] = 0; ring[slot * 2 + 1] = 0; }
                     written = expected;
                 }
-                else if (expected < written - Rate / 16)
+                else if (expected < written - (exact ? Rate / 16 : Rate / 8))
                     skip = (int)Math.Min(frames, written - expected);
                 for (int f = skip; f < frames; f++)
                 {

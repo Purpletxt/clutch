@@ -33,9 +33,10 @@ namespace Clutch
 
     class Btn : Ctl
     {
-        public BtnStyle Style; public string Icon = ""; public float TextPt = 10, IconPt = 11; public bool On; public string Tip;
+        public BtnStyle Style; public string Icon = ""; public float TextPt = 10, IconPt = 11; public bool On;
+        static readonly ToolTip tips = new ToolTip { InitialDelay = 450 };
+        public string Tip { set { tips.SetToolTip(this, value); } }
         public float Progress = -1;
-        public bool Round = false;
         public int Weight = 1;
         readonly Anim press;
         public Btn(string text, string icon, BtnStyle style) { Text = text; Icon = icon ?? ""; Style = style; Cursor = Cursors.Hand; press = new Anim(this, 0, 0.4f); if (style == BtnStyle.Accent) Weight = 5; }
@@ -60,12 +61,12 @@ namespace Clutch
             {
                 case BtnStyle.Accent: fill = Ui.Mix(Ui.Mix(C.Accent, C.AccentHi, h), C.Accent, p * 0.6f); fore = C.AccentText; break;
                 case BtnStyle.Subtle: fill = Ui.Mix(Bg, C.Text, (On ? 0.1f : 0) + h * 0.07f - p * 0.02f); if (!On) fore = Ui.Mix(C.Sub, C.Text, 0.6f + 0.4f * h); break;
-                case BtnStyle.Danger: fill = Ui.Mix(C.Control, Color.FromArgb(120, 40, 50), h); break;
+                case BtnStyle.Danger: fill = Ui.Mix(C.Control, C.Danger, h * 0.85f); fore = Ui.Mix(C.Danger, Color.Black, h); break;
                 default: fill = Ui.Mix(C.Control, C.ControlHi, h - p * 0.4f); border = Ui.Mix(C.Stroke, C.Text, 0.05f); break;
             }
             if (!Enabled) { fill = Ui.Mix(fill, Bg, 0.5f); fore = C.Faint; }
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = Round ? Height / 2f : S(6);
+            float rad = Ui.R;
             if (Style == BtnStyle.Accent && Enabled) Ui.FillAccent(g, r, rad, h * 0.12f - p * 0.1f, 255);
             else if (fill != Bg) Ui.FillRound(g, r, rad, fill);
             if (border != Color.Empty) Ui.StrokeRound(g, r, rad, border, 1);
@@ -73,7 +74,7 @@ namespace Clutch
                 using (System.Drawing.Drawing2D.GraphicsPath pp = Ui.Round(r, rad))
                 {
                     Region before = g.Clip; g.SetClip(pp, System.Drawing.Drawing2D.CombineMode.Intersect);
-                    using (SolidBrush pb = new SolidBrush(Color.FromArgb(60, 255, 255, 255))) g.FillRectangle(pb, r.X, r.Y, r.Width * Math.Min(1, Progress), r.Height);
+                    using (SolidBrush pb = new SolidBrush(Ui.Alpha(Style == BtnStyle.Accent ? Color.Black : Color.White, 60))) g.FillRectangle(pb, r.X, r.Y, r.Width * Math.Min(1, Progress), r.Height);
                     g.Clip = before;
                 }
 
@@ -108,7 +109,7 @@ namespace Clutch
             if (Enabled) Ui.FillAccent(g, r, ht / 2f, h * 0.1f, (int)(255 * k)); else Ui.FillRound(g, r, ht / 2f, Ui.Alpha(onC, (int)(255 * k)));
             if (k < 0.99f) Ui.StrokeRound(g, r, ht / 2f, Ui.Alpha(C.Sub, (int)(255 * (1 - k))), 1);
             float d = S(12) + S(2) * h, cx = r.X + S(10) + (w - S(20)) * k;
-            using (SolidBrush b = new SolidBrush(Ui.Mix(C.Sub, Color.White, k))) g.FillEllipse(b, cx - d / 2, r.Y + ht / 2f - d / 2, d, d);
+            using (SolidBrush b = new SolidBrush(Ui.Mix(C.Sub, C.AccentText, k))) g.FillEllipse(b, cx - d / 2, r.Y + ht / 2f - d / 2, d, d);
         }
     }
 
@@ -133,11 +134,11 @@ namespace Clutch
         {
             Graphics g = Begin(e);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Ui.FillRound(g, r, S(7), C.Control);
+            Ui.FillRound(g, r, Ui.R, C.Control);
             float cw = (Width - S(6)) / (float)Items.Length;
-            if (hot >= 0 && hot != index) Ui.FillRound(g, new RectangleF(S(3) + hot * cw, S(3), cw, Height - S(6) - 1), S(5), C.ControlHi);
+            if (hot >= 0 && hot != index) Ui.FillRound(g, new RectangleF(S(3) + hot * cw, S(3), cw, Height - S(6) - 1), Ui.Rs, C.ControlHi);
             RectangleF sel = new RectangleF(S(3) + slide.Value * cw, S(3), cw, Height - S(6) - 1);
-            Ui.FillAccent(g, sel, S(5), 0, 255);
+            Ui.FillAccent(g, sel, Ui.Rs, 0, 255);
             for (int i = 0; i < Items.Length; i++)
             {
                 Rectangle tr = new Rectangle((int)(S(3) + i * cw), 0, (int)cw, Height - 1);
@@ -175,8 +176,8 @@ namespace Clutch
         {
             Graphics g = Begin(e); float h = hover.Value;
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Ui.FillRound(g, r, S(6), Ui.Mix(C.Control, C.ControlHi, h));
-            Ui.StrokeRound(g, r, S(6), C.Stroke, 1);
+            Ui.FillRound(g, r, Ui.R, Ui.Mix(C.Control, C.ControlHi, h));
+            Ui.StrokeRound(g, r, Ui.R, Ui.Mix(C.Stroke, C.Text, 0.05f), 1);
             string t = index >= 0 && index < Items.Count ? Items[index] : Placeholder;
             string ic = IconAt != null && index >= 0 ? IconAt(index) : "";
             int tx = S(12);
@@ -244,8 +245,8 @@ namespace Clutch
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; g.Clear(Parent != null ? Parent.BackColor : C.Bg); Ui.Prep(g);
-            Ui.FillRound(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.S(10), Fill);
-            Ui.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.S(10), Ui.Mix(Fill, C.Text, 0.05f), 1);
+            Ui.FillRound(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.R, Fill);
+            Ui.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.R, Ui.Mix(Fill, C.Text, 0.07f), 1);
         }
     }
 
@@ -273,10 +274,9 @@ namespace Clutch
         {
             Graphics g = Begin(e);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Ui.FillRound(g, r, S(6), C.Control);
+            Ui.FillRound(g, r, Ui.R, Box.BackColor);
             bool focus = Box.Focused;
-            Ui.StrokeRound(g, r, S(6), focus ? C.Accent : C.Stroke, 1);
-            if (focus) using (Pen p = new Pen(C.Accent, S(2))) g.DrawLine(p, S(6), Height - S(1), Width - S(6), Height - S(1));
+            Ui.StrokeRound(g, r, Ui.R, focus ? C.Sub : C.Stroke, 1);
             if (Icon.Length > 0) Ui.DrawIcon(g, Icon, 10, new Rectangle(S(8), 0, S(22), Height), C.Sub);
             if (Keys != null)
             {
@@ -285,7 +285,7 @@ namespace Clutch
                 {
                     int kw = Ui.Measure(k, Ui.F(8, 1)).Width + S(14);
                     Rectangle kr = new Rectangle(x, (Height - kh) / 2, kw, kh);
-                    Ui.FillRound(g, kr, S(5), C.ControlHi);
+                    Ui.FillRound(g, kr, Ui.Rs, C.Control);
                     Ui.TextCenter(g, k, Ui.F(8, 1), kr, C.Sub);
                     x += kw + S(4);
                 }
@@ -335,7 +335,7 @@ namespace Clutch
             {
                 if (!e.Item.Selected || !e.Item.Enabled) return;
                 Ui.Prep(e.Graphics);
-                Ui.FillRound(e.Graphics, new RectangleF(Ui.S(2), 1, e.Item.Width - Ui.S(4), e.Item.Height - 2), Ui.S(5), C.ControlHi);
+                Ui.FillRound(e.Graphics, new RectangleF(Ui.S(2), 1, e.Item.Width - Ui.S(4), e.Item.Height - 2), Ui.Rs, C.Control);
             }
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
             {
@@ -382,7 +382,7 @@ namespace Clutch
             Font f = Ui.F(10, 0);
             int w = S(48) + Ui.Measure(text, f).Width + (action.Length > 0 ? Ui.Measure(action, Ui.F(10, 1)).Width + S(36) : 0);
             Size = new Size(Math.Min(Parent.ClientSize.Width - S(40), w), S(44));
-            Location = new Point((Parent.ClientSize.Width - Width) / 2, Parent.ClientSize.Height - Height - S(24));
+            Location = new Point((Parent.ClientSize.Width - Width) / 2, Parent.ClientSize.Height - Height - S(16) - S(StatusBar.Tall));
             Visible = true; BringToFront(); Invalidate();
             timer.Stop(); timer.Interval = ms; timer.Start();
         }
@@ -397,15 +397,15 @@ namespace Clutch
         {
             Graphics g = Begin(e);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Ui.FillRound(g, r, S(10), C.CardHi); Ui.StrokeRound(g, r, S(10), C.ControlHi, 1);
+            Ui.FillRound(g, r, Ui.R, C.CardHi); Ui.StrokeRound(g, r, Ui.R, C.ControlHi, 1);
             Ui.DrawIcon(g, icon, 11, new Rectangle(S(12), 0, S(22), Height), C.Accent);
             int aw = action.Length > 0 ? Ui.Measure(action, Ui.F(10, 1)).Width + S(24) : 0;
             Ui.TextLeft(g, Text, Ui.F(10, 0), new Rectangle(S(42), 0, Width - S(42) - aw - S(10), Height), C.Text);
             if (aw > 0)
             {
                 actionRect = new Rectangle(Width - aw - S(8), S(7), aw, Height - S(14));
-                Ui.FillRound(g, actionRect, S(6), C.Control);
-                Ui.TextCenter(g, action, Ui.F(10, 1), actionRect, C.AccentHi);
+                Ui.FillRound(g, actionRect, Ui.Rs, C.ControlHi);
+                Ui.TextCenter(g, action, Ui.F(10, 1), actionRect, C.Text);
             }
         }
     }

@@ -10,25 +10,22 @@ namespace Clutch
 {
     static class C
     {
-        public static readonly Color Bg = Color.FromArgb(19, 18, 28);
-        public static readonly Color Chrome = Color.FromArgb(12, 11, 19);
-        public static readonly Color Panel = Color.FromArgb(25, 23, 37);
-        public static readonly Color Card = Color.FromArgb(29, 27, 43);
-        public static readonly Color CardHi = Color.FromArgb(37, 34, 54);
-        public static readonly Color Control = Color.FromArgb(41, 38, 59);
-        public static readonly Color ControlHi = Color.FromArgb(53, 49, 76);
-        public static readonly Color Stroke = Color.FromArgb(47, 44, 67);
-        public static readonly Color Text = Color.FromArgb(243, 241, 250);
-        public static readonly Color Sub = Color.FromArgb(156, 150, 182);
-        public static readonly Color Faint = Color.FromArgb(101, 96, 128);
-        public static readonly Color Accent = Color.FromArgb(128, 56, 255);
-        public static readonly Color AccentHi = Color.FromArgb(166, 108, 255);
-        public static readonly Color AccentText = Color.White;
-        public static readonly Color Live = Color.FromArgb(255, 70, 104);
-        public static readonly Color Danger = Color.FromArgb(255, 92, 118);
-        public static readonly Color Good = Color.FromArgb(70, 205, 130);
-        public static readonly Color Warn = Color.FromArgb(245, 182, 66);
-        public static readonly Color Gold = Color.FromArgb(255, 200, 70);
+        public static readonly Color Bg = Color.FromArgb(0, 0, 0);
+        public static readonly Color Chrome = Color.FromArgb(0, 0, 0);
+        public static readonly Color Panel = Color.FromArgb(16, 16, 16);
+        public static readonly Color Card = Color.FromArgb(18, 18, 18);
+        public static readonly Color CardHi = Color.FromArgb(24, 24, 24);
+        public static readonly Color Control = Color.FromArgb(34, 34, 34);
+        public static readonly Color ControlHi = Color.FromArgb(50, 50, 50);
+        public static readonly Color Stroke = Color.FromArgb(44, 44, 44);
+        public static readonly Color Text = Color.FromArgb(245, 245, 245);
+        public static readonly Color Sub = Color.FromArgb(165, 165, 165);
+        public static readonly Color Faint = Color.FromArgb(120, 120, 120);
+        public static readonly Color Accent = Color.FromArgb(255, 255, 255);
+        public static readonly Color AccentHi = Color.FromArgb(214, 214, 214);
+        public static readonly Color AccentText = Color.Black;
+        public static readonly Color Live = Color.FromArgb(255, 59, 59);
+        public static readonly Color Danger = Color.FromArgb(255, 92, 92);
     }
 
     static class Ui
@@ -51,6 +48,8 @@ namespace Clutch
         }
 
         public static int S(float v) { return (int)Math.Round(v * Scale); }
+        public static int R { get { return S(8); } }
+        public static int Rs { get { return S(5); } }
 
         public static Font F(float pt, int weight)
         {
@@ -107,13 +106,6 @@ namespace Clutch
             if (t <= 0) return a; if (t >= 1) return b;
             return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
-        public static Color FromHue(int h)
-        {
-            float s = 0.55f, v = 0.78f, c = v * s, x = c * (1 - Math.Abs((h / 60f) % 2 - 1)), m = v - c, r, g, b;
-            if (h < 60) { r = c; g = x; b = 0; } else if (h < 120) { r = x; g = c; b = 0; } else if (h < 180) { r = 0; g = c; b = x; }
-            else if (h < 240) { r = 0; g = x; b = c; } else if (h < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
-            return Color.FromArgb((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255));
-        }
         public static Color Alpha(Color c, int a) { return Color.FromArgb(Math.Max(0, Math.Min(255, a)), c); }
 
         public static void Prep(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; }
@@ -135,7 +127,7 @@ namespace Clutch
         public static void FillAccent(Graphics g, RectangleF r, float rad, float lift, int alpha)
         {
             if (r.Width < 1 || r.Height < 1 || alpha <= 0) return;
-            Color c = lift >= 0 ? Mix(C.Accent, Color.White, lift) : Mix(C.Accent, Color.Black, -lift);
+            Color c = Mix(C.Accent, Color.Black, Math.Abs(lift));
             FillRound(g, r, rad, Alpha(c, alpha));
         }
 
@@ -144,20 +136,8 @@ namespace Clutch
             using (GraphicsPath p = Round(r, rad)) using (Pen pen = new Pen(c, width)) g.DrawPath(pen, p);
         }
 
-        public static void ImageRound(Graphics g, Image img, RectangleF r, float rad)
-        {
-            float sx = r.Width / img.Width, sy = r.Height / img.Height, s = Math.Max(sx, sy);
-            float w = img.Width * s, h = img.Height * s;
-            using (TextureBrush tb = new TextureBrush(img, WrapMode.Clamp))
-            using (GraphicsPath p = Round(r, rad))
-            {
-                tb.ScaleTransform(s, s);
-                tb.TranslateTransform((r.X + (r.Width - w) / 2) / s, (r.Y + (r.Height - h) / 2) / s, MatrixOrder.Prepend);
-                g.FillPath(tb, p);
-            }
-        }
-
         const TextFormatFlags Base = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
         public static void Text(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags extra) { TextRenderer.DrawText(g, s, f, r, c, Base | extra); }
         public static void TextLeft(Graphics g, string s, Font f, Rectangle r, Color c) { Text(g, s, f, r, c, TextFormatFlags.VerticalCenter | TextFormatFlags.Left); }
         public static void TextRight(Graphics g, string s, Font f, Rectangle r, Color c) { Text(g, s, f, r, c, TextFormatFlags.VerticalCenter | TextFormatFlags.Right); }
@@ -200,43 +180,39 @@ namespace Clutch
 
         public static void DrawLogo(Graphics g, Rectangle r)
         {
-            if (Logo != null)
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(Logo, r); return;
-            }
-            using (GraphicsPath p = Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), r.Width * 0.28f))
-            using (Pen pen = new Pen(C.Faint, Math.Max(1, S(1.2f))))
-            {
-                pen.DashStyle = DashStyle.Dash;
-                g.DrawPath(pen, p);
-            }
+            if (Logo == null) return;
+            InterpolationMode before = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(Logo, r);
+            g.InterpolationMode = before;
         }
 
-        public static System.Drawing.Icon MakeIcon(Color dot, int size)
+        public static GraphicsPath RoundTop(RectangleF r, float rad)
+        {
+            GraphicsPath p = new GraphicsPath(); float d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+            p.CloseFigure(); return p;
+        }
+
+        public static System.Drawing.Icon MakeIcon(bool on, int size)
         {
             using (Bitmap b = new Bitmap(size, size))
             {
                 using (Graphics g = Graphics.FromImage(b))
                 {
                     Prep(g); g.Clear(Color.Transparent);
+                    FillRound(g, new RectangleF(0, 0, size, size), size * 0.22f, Color.Black);
                     if (Logo != null)
                     {
+                        int pad = Math.Max(1, size / 8); Rectangle r = new Rectangle(pad, pad, size - pad * 2, size - pad * 2);
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        if (dot == C.Faint)
-                            using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
-                            {
-                                float l = 0.33f;
-                                ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix(new float[][] { new float[] { l, l, l, 0, 0 }, new float[] { l, l, l, 0, 0 }, new float[] { l, l, l, 0, 0 }, new float[] { 0, 0, 0, 0.75f, 0 }, new float[] { 0.25f, 0.25f, 0.28f, 0, 1 } }));
-                                g.DrawImage(Logo, new Rectangle(0, 0, size, size), 0, 0, Logo.Width, Logo.Height, GraphicsUnit.Pixel, ia);
-                            }
-                        else g.DrawImage(Logo, 0, 0, size, size);
-                    }
-                    else
-                    {
-                        FillRound(g, new RectangleF(0, 0, size, size), size * 0.26f, C.Card);
-                        float d = size * 0.46f;
-                        using (SolidBrush br = new SolidBrush(dot)) g.FillEllipse(br, (size - d) / 2, (size - d) / 2, d, d);
+                        using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
+                        {
+                            System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix(); cm.Matrix33 = on ? 1f : 0.5f;
+                            ia.SetColorMatrix(cm);
+                            g.DrawImage(Logo, r, 0, 0, Logo.Width, Logo.Height, GraphicsUnit.Pixel, ia);
+                        }
                     }
                 }
                 IntPtr h = b.GetHicon();
@@ -282,6 +258,6 @@ namespace Clutch
             Search = "\uE721", Add = "\uE710", Close = "\uE711", Mic = "\uE720", Volume = "\uE767", Game = "\uE7FC",
             Check = "\uE73E", Download = "\uE896", More = "\uE712", Info = "\uE946", Warning = "\uE7BA", Monitor = "\uE7F4",
             Film = "\uE714", Keyboard = "\uE92E", Clock = "\uE823", Save = "\uE74E", Share = "\uE72D", Undo = "\uE7A7", Mute = "\uE74F",
-            Down = "\uE70D", Up = "\uE70E", Discord = "rail:discord", Import = "\uE8B5";
+            Down = "\uE70D", Up = "\uE70E", Discord = "rail:discord";
     }
 }

@@ -9,7 +9,8 @@ namespace Clutch
 {
     class GamesPage : Page
     {
-        readonly Lbl title = new Lbl("Games", 24, 4, C.Text), count = new Lbl("", 10.5f, 1, C.Faint);
+        readonly Lbl hint = new Lbl("Pick a game to see its clips.", 10, 0, C.Sub);
+        string count = "";
         readonly Btn manage = new Btn("Auto-start settings", Glyph.Settings, BtnStyle.Standard);
         readonly GameGrid grid;
 
@@ -17,28 +18,28 @@ namespace Clutch
         {
             manage.Click += delegate { Main.Go(Main.SettingsP); Main.SettingsP.ScrollTo("settings-games"); };
             grid = new GameGrid(m);
-            foreach (Control c in new Control[] { title, count, manage, grid }) Controls.Add(c);
+            foreach (Control c in new Control[] { hint, manage, grid }) Controls.Add(c);
         }
 
         public override void Relayout()
         {
-            int pad = S(24), w = ClientSize.Width, y = S(10), h = S(36);
-            title.SetBounds(pad - S(2), y, Ui.Measure("Games", Ui.F(24, 4)).Width + S(4), S(48));
-            manage.Height = h; manage.Width = manage.PreferredWidth() + S(6); manage.Location = new Point(w - pad - manage.Width, y + S(6));
-            count.SetBounds(title.Right + S(12), y + S(8), Math.Max(0, manage.Left - title.Right - S(20)), S(40));
-            y += S(48) + S(18);
-            grid.SetBounds(pad - S(4), y, w - pad * 2 + S(8), ClientSize.Height - y);
+            int pad = S(20), w = ClientSize.Width, y = S(6), h = S(36);
+            manage.Height = h; manage.Width = manage.PreferredWidth() + S(6); manage.Location = new Point(w - pad - manage.Width, y);
+            hint.SetBounds(pad, y, Math.Max(0, manage.Left - pad - S(10)), h);
+            y += h + S(16);
+            grid.SetBounds(pad - S(4), y, w - pad * 2 + S(16), ClientSize.Height - y);
         }
 
         public new void Refresh()
         {
             grid.Build();
             int n = grid.Count;
-            count.Text = n == 1 ? "1 game" : n + " games";
-            count.Invalidate(); grid.Invalidate();
+            count = n == 1 ? "1 game" : n + " games";
+            Main.Bar.Invalidate(); grid.Invalidate();
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Draw(e.Graphics, ClientSize, Point.Empty); }
+        public override string Heading { get { return "Games"; } }
+        public override string Detail { get { return count; } }
         public override void Entered() { Refresh(); Relayout(); }
         public override void Leaving() { grid.FreeBanners(); }
     }
@@ -126,10 +127,10 @@ namespace Clutch
 
         void Measure()
         {
-            gap = S(18);
-            int avail = Width - S(14);
+            gap = S(16);
+            int avail = Width - S(20);
             cols = Math.Max(1, (avail + gap) / (S(300) + gap));
-            tileW = (avail - gap * (cols - 1)) / cols; tileH = bannerH = tileW * 9 / 16;
+            tileW = (avail - gap * (cols - 1)) / cols; bannerH = tileW * 9 / 16; tileH = bannerH + S(68);
         }
         int ContentH { get { Measure(); return (games.Count + cols - 1) / cols * (tileH + gap) + S(20); } }
         void Clamp() { scroll = Math.Max(0, Math.Min(scroll, ContentH - Height)); }
@@ -156,7 +157,7 @@ namespace Clutch
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Graphics g = Begin(e); if (Parent != null) Backdrop.Draw(g, Parent.ClientSize, new Point(-Left, -Top)); Measure();
+            Graphics g = Begin(e); Measure();
             if (games.Count == 0) { Empty(g); return; }
             for (int i = 0; i < games.Count; i++)
             {
@@ -168,72 +169,35 @@ namespace Clutch
 
         void DrawTile(Graphics g, Game gm, Rectangle r, bool h)
         {
-            float rad = S(14);
-            if (h)
+            Rectangle pic = new Rectangle(r.X, r.Y, r.Width, bannerH);
+            RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
+            Ui.FillRound(g, rf, Ui.R, h ? C.CardHi : C.Card);
+            Bitmap b = Banner(gm, pic.Size), gi = GameIcons.Get(gm.Name);
+            using (GraphicsPath p = Ui.RoundTop(pic, Ui.R))
             {
-                r.Offset(0, -S(4));
-                for (int i = 0; i < 6; i++)
-                {
-                    RectangleF sr = new RectangleF(r.X - i * S(2), r.Y + S(10) - i * S(1), r.Width + i * S(4), r.Height + i * S(3));
-                    using (GraphicsPath sp = Ui.Round(sr, rad + i * S(2))) using (SolidBrush sb = new SolidBrush(Color.FromArgb(16 - i * 2, 0, 0, 0))) g.FillPath(sb, sp);
-                }
-            }
-            Bitmap b = Banner(gm, r.Size);
-            using (GraphicsPath p = Ui.Round(r, rad))
-            {
-                if (b != null) using (TextureBrush tb = new TextureBrush(b, WrapMode.Clamp)) { tb.TranslateTransform(r.X, r.Y); g.FillPath(tb, p); }
+                if (b != null) using (TextureBrush tb = new TextureBrush(b, WrapMode.Clamp)) { tb.TranslateTransform(pic.X, pic.Y); g.FillPath(tb, p); }
                 else
                 {
-                    int hash = 0; foreach (char ch in gm.Name) hash = unchecked(hash * 31 + ch);
-                    Color hue = Ui.FromHue((hash & 0x7fffffff) % 360);
-                    using (LinearGradientBrush lg = new LinearGradientBrush(r, Ui.Mix(hue, C.Card, 0.35f), Ui.Mix(hue, C.Card, 0.85f), 35f)) g.FillPath(lg, p);
-                    Bitmap icon = GameIcons.Get(gm.Name);
-                    if (icon != null)
-                    {
-                        int s = (int)(r.Height * 1.05);
-                        using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
-                        {
-                            ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.16f });
-                            Region before = g.Clip; g.SetClip(p, CombineMode.Intersect); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawImage(icon, new Rectangle(r.Right - s + S(20), r.Y - S(20), s, s), 0, 0, icon.Width, icon.Height, GraphicsUnit.Pixel, ia);
-                            g.Clip = before;
-                        }
-                    }
+                    using (SolidBrush sb = new SolidBrush(h ? C.Control : C.CardHi)) g.FillPath(sb, p);
+                    int s = S(56); ClipGrid.GameBadge(g, gm.Name, new Rectangle(pic.X + (pic.Width - s) / 2, pic.Y + (pic.Height - s) / 2, s, s));
                 }
-                Region keep = g.Clip; g.SetClip(p, CombineMode.Intersect);
-                int botH = Math.Min(S(110), r.Height * 3 / 5);
-                using (LinearGradientBrush lg = new LinearGradientBrush(new Rectangle(r.X, r.Bottom - botH - 1, r.Width, botH + 2), Color.FromArgb(0, 8, 7, 14), Color.FromArgb(225, 8, 7, 14), 90f))
-                    g.FillRectangle(lg, r.X, r.Bottom - botH, r.Width, botH);
-                if (h) using (SolidBrush dark = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillRectangle(dark, r);
-                g.Clip = keep;
             }
-            Ui.StrokeRound(g, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), rad, Color.FromArgb(h ? 60 : 26, 255, 255, 255), 1);
-
             if (gm.AutoStart)
             {
-                string badge = "Auto-start"; int bw = Ui.Measure(badge, Ui.F(8.5f, 5)).Width + S(22);
-                Rectangle pill = new Rectangle(r.X + S(12), r.Y + S(12), bw, S(26));
-                Ui.FillRound(g, pill, S(13), Color.FromArgb(200, 14, 12, 22));
-                Ui.TextCenter(g, badge, Ui.F(8.5f, 5), pill, C.AccentHi);
+                string badge = "Auto-start"; Font bf = Ui.F(8.5f, 5); int bw = Ui.Measure(badge, bf).Width + S(14);
+                Rectangle pill = new Rectangle(pic.Right - S(8) - bw, pic.Y + S(8), bw, S(24));
+                Ui.FillRound(g, pill, Ui.Rs, Color.FromArgb(215, 0, 0, 0));
+                Ui.TextCenter(g, badge, bf, pill, Color.White);
             }
-            if (h)
-            {
-                string v = "View clips"; int vw = Ui.Measure(v, Ui.F(9, 5)).Width + S(40);
-                Rectangle vp = new Rectangle(r.Right - S(12) - vw, r.Y + S(12), vw, S(30));
-                Ui.FillRound(g, vp, S(15), C.Accent);
-                Ui.TextLeft(g, v, Ui.F(9, 5), new Rectangle(vp.X + S(14), vp.Y, vw, vp.Height), Color.White);
-                Ui.DrawIcon(g, "\uE72A", 8, new Rectangle(vp.Right - S(24), vp.Y, S(16), vp.Height), Color.White);
-            }
-
-            Rectangle ic = new Rectangle(r.X + S(16), r.Bottom - S(16) - S(44), S(44), S(44));
-            Bitmap gi = GameIcons.Get(gm.Name);
-            if (gi != null) { Ui.FillRound(g, ic, S(10), Color.FromArgb(160, 14, 12, 22)); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(gi, Rectangle.Inflate(ic, -S(6), -S(6))); }
-            else ClipGrid.GameBadge(g, gm.Name, ic);
-            int tx = ic.Right + S(14), tw = r.Right - tx - S(16);
-            Ui.TextLeft(g, gm.Name, Ui.F(13, 4), new Rectangle(tx, ic.Y - S(2), tw, S(26)), Color.White);
+            Ui.StrokeRound(g, rf, Ui.R, h ? C.ControlHi : C.CardHi, 1);
+            Rectangle ic = new Rectangle(r.X + S(14), pic.Bottom + (r.Height - pic.Height - S(36)) / 2, S(36), S(36));
+            int tx = r.X + S(14);
+            if (gi != null) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(gi, ic); tx = ic.Right + S(12); }
+            int tw = r.Right - tx - S(12);
+            Ui.TextLeft(g, gm.Name, Ui.F(11, 4), new Rectangle(tx, ic.Y - S(4), tw, S(24)), C.Text);
             string sub = gm.Clips == 0 ? (gm.AutoStart ? "Recording starts when it opens" : "No clips yet")
                 : (gm.Clips == 1 ? "1 clip" : gm.Clips + " clips") + "  \u00B7  " + Footage(gm.Seconds) + "  \u00B7  " + Library.NiceDate(gm.Last);
-            Ui.TextLeft(g, sub, Ui.F(9, 0), new Rectangle(tx, ic.Y + S(24), tw, S(20)), Color.FromArgb(200, 255, 255, 255));
+            Ui.TextLeft(g, sub, Ui.F(9, 0), new Rectangle(tx, ic.Y + S(20), tw, S(20)), C.Sub);
         }
 
         void Empty(Graphics g)

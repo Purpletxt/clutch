@@ -69,6 +69,9 @@ namespace Clutch
             bool shrink = !out_.IsEmpty;
             string size = out_.Width + ":" + out_.Height;
             string cpuScale = shrink ? ",scale=" + size + ":flags=fast_bilinear" : "";
+            string yuv = ",scale=" + (shrink ? size + ":flags=fast_bilinear:" : "") + "out_color_matrix=bt709:out_range=tv,format=";
+            string hd = " -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv";
+            bool amfCopy = zeroCopy && !shrink;
             int gop = fps;
             string rate = " -b:v " + kbps + "k -maxrate " + (kbps * 3 / 2) + "k -bufsize " + (kbps * 2) + "k -g " + gop + " -bf 0";
             string one = "-filter_threads 1 -threads 1 ";
@@ -77,11 +80,11 @@ namespace Clutch
                 case "nvenc":
                     return (zeroCopy && !shrink ? "" : one + "-vf hwdownload,format=bgra" + cpuScale + " ") + "-c:v h264_nvenc -preset p4 -rc vbr" + rate;
                 case "amf":
-                    return (zeroCopy && !shrink ? "" : one + "-vf hwdownload,format=bgra" + cpuScale + ",format=yuv420p ") + "-c:v h264_amf -usage lowlatency -quality speed -rc vbr_peak -header_spacing " + gop + rate;
+                    return (amfCopy ? "" : one + "-vf hwdownload,format=bgra" + yuv + "yuv420p ") + "-c:v h264_amf -usage lowlatency -quality speed -rc vbr_peak -header_spacing " + gop + rate + (amfCopy ? "" : hd);
                 case "qsv":
-                    return (zeroCopy ? "-vf hwmap=derive_device=qsv,format=qsv" + (shrink ? ",scale_qsv=w=" + out_.Width + ":h=" + out_.Height : "") + " " : one + "-vf hwdownload,format=bgra" + cpuScale + ",format=nv12 ") + "-c:v h264_qsv -preset veryfast" + rate;
+                    return (zeroCopy ? "-vf hwmap=derive_device=qsv,format=qsv" + (shrink ? ",scale_qsv=w=" + out_.Width + ":h=" + out_.Height : "") + " " : one + "-vf hwdownload,format=bgra" + yuv + "nv12 ") + "-c:v h264_qsv -preset veryfast" + rate + (zeroCopy ? "" : hd);
                 default:
-                    return "-filter_threads 1 -vf hwdownload,format=bgra" + cpuScale + ",format=yuv420p -c:v libx264 -preset superfast -tune zerolatency -threads 2" + rate;
+                    return "-filter_threads 1 -vf hwdownload,format=bgra" + yuv + "yuv420p -c:v libx264 -preset superfast -tune zerolatency -threads " + Math.Max(2, Math.Min(6, Environment.ProcessorCount / 3)) + rate + hd;
             }
         }
 
@@ -103,7 +106,7 @@ namespace Clutch
 
         public static string Key() { return GpuSummary() + "|" + FFmpeg.Version + "|" + Settings.Cur.Monitor + "|" + Settings.Cur.Encoder + "|" + Settings.Cur.Resolution; }
 
-        public static string Choose(Action<string> status)
+        public static string Choose(Action<string> status, Func<bool> cancelled, bool remember)
         {
             string key = Key();
             if (Settings.Cur.ProbeKey == key && Settings.Cur.ProbeResult != "") return Settings.Cur.ProbeResult;
@@ -111,14 +114,18 @@ namespace Clutch
             {
                 foreach (bool zc in enc == "x264" || (!Recorder.OutputSize().IsEmpty && enc != "qsv") ? new[] { false } : new[] { true, false })
                 {
+                    if (cancelled != null && cancelled()) return "";
                     if (status != null) status("Testing " + Label(enc) + "\u2026");
-                    string args = "-hide_banner -loglevel error -f lavfi -i ddagrab=output_idx=" + Settings.Cur.Monitor + ":framerate=30 -frames:v 10 "
+                    string args = "-hide_banner -loglevel error -f lavfi -i ddagrab=output_idx=" + Recorder.MonitorIndex + ":framerate=30 -frames:v 10 "
                                 + Args(enc, zc, 30, 4000, Recorder.OutputSize()) + " -f null -";
+#if DEV
+                    if (Recorder.Fake != null) args = Recorder.Fake(args);
+#endif
                     FFmpeg.Result r = FFmpeg.Run(FFmpeg.Exe, args, 20000, null);
                     if (r.Exit == 0)
                     {
                         string res = enc + ":" + (zc ? "1" : "0");
-                        Settings.Cur.ProbeKey = key; Settings.Cur.ProbeResult = res; Settings.Save();
+                        if (remember) { Settings.Cur.ProbeKey = key; Settings.Cur.ProbeResult = res; Settings.Save(); }
                         Log.Info("Encoder", "Picked " + res + " (" + GpuSummary() + ")");
                         return res;
                     }

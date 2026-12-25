@@ -240,12 +240,12 @@ namespace Clutch
                 int y = S(96);
                 foreach (string l in lines)
                 {
-                    Ui.DrawIcon(g, Glyph.Check, 9, new Rectangle(x, y, S(18), S(22)), C.AccentHi);
+                    Ui.DrawIcon(g, Glyph.Check, 9, new Rectangle(x, y, S(18), S(22)), C.Text);
                     Ui.TextLeft(g, l, body, new Rectangle(x + S(26), y, w - S(26), S(22)), C.Sub);
                     y += S(26);
                 }
                 Rectangle card = OptionsCard;
-                Ui.FillRound(g, card, S(10), C.Card);
+                Ui.FillRound(g, card, Ui.R, C.Card);
                 if (uninstall)
                 {
                     Ui.TextLeft(g, "Also remove settings and FFmpeg", Ui.F(10, 1), new Rectangle(card.X + S(18), card.Y + S(10), card.Width - S(100), S(24)), C.Text);
@@ -259,7 +259,7 @@ namespace Clutch
                     Ui.TextLeft(g, "Opens quietly in the tray, so the clip key always works.", Ui.F(9, 0), new Rectangle(card.X + S(18), card.Y + S(84), card.Width - S(100), S(20)), C.Sub);
                 }
                 if (stage == Stage.Failed)
-                    Ui.Wrap(g, (uninstall ? "Couldn't uninstall: " : "Couldn't install: ") + error, Ui.F(9, 0), new Rectangle(x, card.Bottom + S(10), w, S(40)), C.Warn);
+                    Ui.Wrap(g, (uninstall ? "Couldn't uninstall: " : "Couldn't install: ") + error, Ui.F(9, 0), new Rectangle(x, card.Bottom + S(10), w, S(40)), C.Danger);
                 else
                     Ui.TextLeft(g, uninstall ? "" : "Installs to " + Shorten(Setup.Dir), Ui.F(9, 0), new Rectangle(x, card.Bottom + S(10), w, S(22)), C.Faint);
             }
@@ -268,7 +268,7 @@ namespace Clutch
             else
             {
                 Rectangle ring = new Rectangle(x, S(110), S(44), S(44));
-                Ui.DrawIcon(g, Glyph.Check, 20, ring, C.Good);
+                Ui.DrawIcon(g, Glyph.Check, 20, ring, C.Text);
                 string done = uninstall ? "Thanks for trying Clutch." : "Press " + MainForm.HotkeyName() + " in any game to save the last moments. Clutch finishes setting up the first time it opens.";
                 Ui.Wrap(g, done, body, new Rectangle(x + S(60), S(112), w - S(60), S(60)), C.Sub);
             }

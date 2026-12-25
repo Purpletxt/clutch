@@ -13,7 +13,7 @@ namespace Clutch
     {
         class Entry { public string Suffix, Name; }
         static Dictionary<string, List<Entry>> map;
-        static bool loading;
+        static bool loading; static DateTime nextTry = DateTime.MinValue;
         static readonly object gate = new object();
         static string CacheFile { get { return Path.Combine(Paths.Local, "games-list.txt"); } }
         static readonly HashSet<string> Generic = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -27,7 +27,7 @@ namespace Clutch
             {
                 if (loading) return;
                 bool stale = !File.Exists(CacheFile) || (DateTime.Now - File.GetLastWriteTime(CacheFile)).TotalDays > 7;
-                if (map != null && !stale) return;
+                if (map != null && !stale || DateTime.Now < nextTry) return;
                 loading = true;
             }
             ThreadPool.QueueUserWorkItem(delegate
@@ -37,6 +37,7 @@ namespace Clutch
                     if (map == null && File.Exists(CacheFile)) map = Read(File.ReadAllLines(CacheFile));
                     if (!File.Exists(CacheFile) || (DateTime.Now - File.GetLastWriteTime(CacheFile)).TotalDays > 7)
                     {
+                        lock (gate) nextTry = DateTime.Now.AddMinutes(10);
                         ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
                         string json;
                         using (WebClient w = new WebClient()) { w.Headers[HttpRequestHeader.UserAgent] = "Clutch/" + AppInfo.Version; w.Encoding = Encoding.UTF8; json = w.DownloadString("https://discord.com/api/v9/applications/detectable"); }

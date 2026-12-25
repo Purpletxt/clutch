@@ -9,8 +9,9 @@ namespace Clutch
 {
     class ClipsPage : Page
     {
-        readonly Btn import = new Btn("Import", Glyph.Import, BtnStyle.Standard);
-        readonly Lbl title = new Lbl("Clips", 24, 4, C.Text), count = new Lbl("", 10.5f, 1, C.Faint);
+        readonly Btn save = new Btn("Save clip", Glyph.Film, BtnStyle.Accent), import = new Btn("", Glyph.Download, BtnStyle.Standard);
+        readonly Lbl picked = new Lbl("", 11, 4, C.Text);
+        string count = "";
         readonly Drop game = new Drop(), sort = new Drop();
         bool favOnly;
         readonly SetupBanner banner;
@@ -21,21 +22,17 @@ namespace Clutch
                      selDelete = new Btn("Delete", Glyph.Delete, BtnStyle.Danger), selClear = new Btn("Cancel", Glyph.Close, BtnStyle.Subtle);
         List<string> gameNames = new List<string>();
         static readonly string[] Sorts = { "Newest first", "Oldest first", "Longest first", "Biggest first", "Name A\u2013Z" };
-        int lineY;
-        readonly Btn fold = new Btn("", Glyph.Up, BtnStyle.Subtle);
-        bool Folded { get { return favOnly ? Settings.Cur.FoldFavourites : Settings.Cur.FoldClips; } }
 
         public ClipsPage(MainForm m) : base(m)
         {
-            fold.IconPt = 9; fold.Tip = "Show or hide the header";
-            fold.Click += delegate { if (favOnly) Settings.Cur.FoldFavourites = !Settings.Cur.FoldFavourites; else Settings.Cur.FoldClips = !Settings.Cur.FoldClips; Settings.Save(); Relayout(); };
+            save.Click += delegate { Main.SaveClip(); };
+            import.Tip = "Import videos";
             import.Click += delegate { ImportMenu(import, new Point(0, import.Height + S(4))); };
             chips.Picked += delegate (string n) { game.Index = n == null ? 0 : gameNames.IndexOf(n) + 1; Refresh(); };
             chips.AddGame += delegate { Main.Go(Main.SettingsP); Main.SettingsP.ScrollTo("games"); };
             game.Changed += delegate { Refresh(); };
             sort.Items.AddRange(Sorts); sort.Index = 0; sort.Changed += delegate { Refresh(); };
-            sort.IconAt = delegate (int i) { return "\uE8CB"; }; sort.Width = S(180);
-            game.Width = S(170);
+            sort.IconAt = delegate (int i) { return "\uE8CB"; };
             banner = new SetupBanner(m);
             grid = new ClipGrid(m);
             grid.SelectionChanged += delegate { Relayout(); };
@@ -46,16 +43,7 @@ namespace Clutch
             selMove.Click += delegate { BulkMove(); };
             selDelete.Click += delegate { List<Clip> l = Sel(); grid.ClearSelection(); Main.DeleteClips(l); };
             selClear.Click += delegate { grid.ClearSelection(); };
-            foreach (Control c in new Control[] { title, count, fold, selFav, selCopy, selDiscord, selGame, selMove, selDelete, selClear, chips, banner, grid }) Controls.Add(c);
-        }
-
-        public Control[] Tools
-        {
-            get
-            {
-                game.Visible = false;
-                return Settings.Cur.GameChips ? new Control[] { sort, import } : new Control[] { game, sort, import };
-            }
+            foreach (Control c in new Control[] { save, import, sort, game, picked, selFav, selCopy, selDiscord, selGame, selMove, selDelete, selClear, chips, banner, grid }) Controls.Add(c);
         }
 
         public bool FavouritesOnly { get { return favOnly; } }
@@ -82,45 +70,36 @@ namespace Clutch
             Refresh();
         }
         public void ShowFavourites(bool on) { favOnly = on; Refresh(); }
-        public void LayoutChanged() { if (Main.Current == this) Main.Bar.SetTools(Tools); Refresh(); }
-
-        protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Draw(e.Graphics, ClientSize, Point.Empty); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            if (lineY > 0) using (Pen p = new Pen(Ui.Mix(C.Bg, C.Text, 0.07f))) e.Graphics.DrawLine(p, S(24), lineY, ClientSize.Width - S(24), lineY);
-        }
+        public void LayoutChanged() { Refresh(); }
+        public override string Heading { get { return favOnly ? "Favourites" : "Clips"; } }
+        public override string Detail { get { return count; } }
 
         public override void Relayout()
         {
-            int pad = S(24), w = ClientSize.Width, y = S(10), h = S(36);
-            int right = w - pad;
-            bool selecting = grid.Selected.Count > 0;
-            foreach (Control c in new Control[] { selFav, selCopy, selDiscord, selGame, selMove, selDelete, selClear }) c.Visible = selecting;
+            int pad = S(20), w = ClientSize.Width, y = S(6), h = S(36), right = w - pad;
+            bool selecting = grid.Selected.Count > 0, byChip = Settings.Cur.GameChips;
+            Btn[] bulk = { selClear, selDelete, selMove, selGame, selDiscord, selCopy, selFav };
+            foreach (Btn b in bulk) b.Visible = selecting;
+            picked.Visible = selecting;
+            save.Visible = import.Visible = sort.Visible = !selecting;
+            chips.Visible = !selecting && byChip; game.Visible = !selecting && !byChip;
             if (selecting)
             {
-                foreach (Btn b in new[] { selClear, selDelete, selMove, selGame, selDiscord, selCopy, selFav }) { b.Height = h; b.Width = b.PreferredWidth(); b.Location = new Point(right - b.Width, y + S(6)); right = b.Left - S(8); }
-                title.Text = grid.Selected.Count + " selected";
+                foreach (Btn b in bulk) { b.Height = h; b.Width = b.PreferredWidth(); b.Location = new Point(right - b.Width, y); right = b.Left - S(8); }
+                picked.Text = grid.Selected.Count + " selected";
+                picked.SetBounds(pad, y, Math.Max(0, right - pad), h); picked.Visible = right - pad > Ui.Measure(picked.Text, Ui.F(11, 4)).Width;
             }
-            else title.Text = favOnly ? "Favourites" : "Clips";
-            bool folded = Folded;
-            float tp = folded ? 15 : 24; title.Pt = tp; count.Pt = folded ? 9.5f : 10.5f;
-            int tw = Ui.Measure(title.Text, Ui.F(tp, 4)).Width + S(4), th = folded ? S(32) : S(48);
-            title.SetBounds(pad - S(2), y, tw, th);
-            int cw = Ui.Measure(count.Text, Ui.F(count.Pt, 1)).Width + S(6);
-            count.SetBounds(title.Right + S(10), y + (folded ? S(2) : S(8)), cw, th - (folded ? S(2) : S(8)));
-            count.Visible = !selecting;
-            fold.Visible = !selecting; fold.Icon = folded ? Glyph.Down : Glyph.Up;
-            fold.SetBounds((count.Visible ? count.Right : title.Right) + S(6), y + (th - S(30)) / 2 + (folded ? 0 : S(3)), S(30), S(30)); fold.Invalidate();
-            y += th + (folded ? S(6) : S(14));
-            chips.Visible = !folded && Settings.Cur.GameChips && gameNames.Count > 0;
-            if (chips.Visible) { chips.SetBounds(pad, y, w - pad * 2, S(40)); y += S(40) + S(18); }
-            lineY = y; y += S(18);
+            else
+            {
+                save.Height = h; save.Width = save.PreferredWidth() + S(4); save.Location = new Point(right - save.Width, y); right = save.Left - S(8);
+                import.SetBounds(right - h, y, h, h); right = import.Left - S(8);
+                sort.SetBounds(right - S(160), y, S(160), h); right = sort.Left - S(16);
+                if (byChip) chips.SetBounds(pad, y, Math.Max(0, right - pad), h); else game.SetBounds(pad, y, S(190), h);
+            }
+            y += h + S(16);
             bool setup = !FFmpeg.Ready; banner.Visible = setup;
             if (setup) { banner.SetBounds(pad, y, w - pad * 2, S(118)); y += S(118) + S(16); }
-            grid.SetBounds(pad - S(4), y, w - pad * 2 + S(8), ClientSize.Height - y);
-            Invalidate();
+            grid.SetBounds(pad - S(4), y, w - pad * 2 + S(16), ClientSize.Height - y);
         }
 
         public new void Refresh()
@@ -157,14 +136,14 @@ namespace Clutch
             }
             grid.Set(list, q.Length > 0 || favOnly || game.Index > 0, favOnly, sort.Index <= 1);
             int n = list.Count;
-            count.Text = n == 1 ? "1 clip" : n + " clips";
+            count = n == 1 ? "1 clip" : n + " clips";
             Relayout();
             banner.Invalidate(true); banner.Sync();
-            game.Invalidate(); count.Invalidate();
+            game.Invalidate(); Main.Bar.Invalidate();
         }
 
         public override void Entered() { Refresh(); }
-        public void FreeMemory() { grid.FreeCache(null); grid.FreeBackdrop(); }
+        public void FreeMemory() { grid.FreeCache(null); }
 
         void BulkGame()
         {
@@ -207,7 +186,7 @@ namespace Clutch
         {
             ContextMenuStrip m = Menus.Make();
             Menus.Item(m, "Video files\u2026", Glyph.Film, delegate { Import(); });
-            Menus.Item(m, "From Medal\u2026", Glyph.Import, delegate { MedalImport.Start(Main); });
+            Menus.Item(m, "From Medal\u2026", Glyph.Download, delegate { MedalImport.Start(Main); });
             m.Show(anchor, at);
         }
 
@@ -261,8 +240,8 @@ namespace Clutch
         {
             Graphics g = Begin(e);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Ui.FillRound(g, r, S(10), C.Card);
-            Ui.StrokeRound(g, r, S(10), Ui.Mix(C.Stroke, C.Accent, 0.25f), 1);
+            Ui.FillRound(g, r, Ui.R, C.Card);
+            Ui.StrokeRound(g, r, Ui.R, C.Stroke, 1);
             Rectangle ic = new Rectangle(S(22), (Height - S(48)) / 2, S(48), S(48));
             Ui.DrawIcon(g, Glyph.Download, 20, ic, C.Text);
             int tx = S(88), tw = Width - tx - S(240);
@@ -271,7 +250,7 @@ namespace Clutch
             if (main.Downloading) body = "Downloading from " + FFmpeg.Source + " and checking its fingerprint\u2026  " + main.DownloadPercent + "%";
             else if (main.DownloadError.Length > 0) body = main.DownloadError;
             else body = "Clutch records with FFmpeg, the free open-source (GPLv3) video tool. It's about 90 MB from " + FFmpeg.Source + " (an official FFmpeg build source), checked against a SHA-256 fingerprint built into Clutch, and kept in your AppData folder.";
-            Ui.Wrap(g, body, Ui.F(9.5f, 0), new Rectangle(tx, S(52), tw, Height - S(60)), main.DownloadError.Length > 0 && !main.Downloading ? C.Warn : C.Sub);
+            Ui.Wrap(g, body, Ui.F(9.5f, 0), new Rectangle(tx, S(52), tw, Height - S(60)), main.DownloadError.Length > 0 && !main.Downloading ? C.Danger : C.Sub);
             if (main.Downloading)
             {
                 RectangleF bar = new RectangleF(tx, Height - S(22), tw, S(5));

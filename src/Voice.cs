@@ -68,7 +68,28 @@ namespace Clutch
         public static void Remove()
         {
             Voice.Stop();
-            try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch (Exception ex) { Log.Info("Voice add-on", "Couldn't remove: " + ex.Message); }
+            try { Clear(); } catch (Exception ex) { Log.Info("Voice add-on", "Couldn't remove: " + ex.Message); }
+        }
+
+        static string Trash { get { return Dir + ".old"; } }
+
+        public static void Sweep()
+        {
+            try { if (Directory.Exists(Trash)) Directory.Delete(Trash, true); } catch { }
+        }
+
+        static void Clear()
+        {
+            Sweep();
+            if (!Directory.Exists(Dir)) return;
+            Directory.CreateDirectory(Trash);
+            foreach (string l in Libs)
+            {
+                string f = Path.Combine(Dir, l);
+                if (File.Exists(f)) File.Move(f, Path.Combine(Trash, Guid.NewGuid().ToString("N") + ".dll"));
+            }
+            Directory.Delete(Dir, true);
+            Sweep();
         }
 
         static void Download()
@@ -101,7 +122,7 @@ namespace Clutch
                     }
                 File.WriteAllText(Path.Combine(tmp, "LICENSE.txt"), "Voice add-on: Vosk speech recognition 0.3.45 and the vosk-model-small-en-us-0.15 model by Alpha Cephei, Apache License 2.0. https://github.com/alphacep/vosk-api\r\nIncludes MinGW runtime libraries (GCC runtime library exception).");
                 Voice.Stop();
-                if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+                Clear();
                 Directory.Move(tmp, Dir);
                 if (!Ready) throw new Exception("The voice add-on didn't install properly. Please try again.");
             }
@@ -140,7 +161,7 @@ namespace Clutch
         public static string State = "";
         static SpeechRecognitionEngine basic;
         static Thread addon; static volatile bool addonRun;
-        static string running = "", runningPhrase = "";
+        static string running = "", runningPhrase = "", unknownPhrase = "", unknownWhy = "", failed = ""; static DateTime retryAt;
         static MainForm main;
         static DateTime last = DateTime.MinValue;
 
@@ -157,10 +178,13 @@ namespace Clutch
             main = m;
             bool want = Settings.Cur.VoiceClips && Recorder.Now == Recorder.State.Recording && !Program.DevRun;
             string mode = !want ? "" : VoiceAddon.Ready && !VoiceAddon.Downloading ? "addon" : "basic";
-            if (mode == running && Phrase == runningPhrase) return;
+            string phrase = Phrase;
+            if (mode == "addon" && phrase == unknownPhrase) mode = "basic";
+            if (mode == running && phrase == runningPhrase) return;
+            if (mode.Length > 0 && mode + phrase == failed && DateTime.Now < retryAt) return;
             Stop();
-            if (mode == "basic") StartBasic(Phrase, null);
-            else if (mode == "addon") StartAddon(Phrase);
+            if (mode == "basic") StartBasic(phrase, phrase == unknownPhrase ? unknownWhy : null);
+            else if (mode == "addon") StartAddon(phrase);
             else State = Settings.Cur.VoiceClips ? "Listens while Clutch is recording." : "";
         }
 
@@ -172,6 +196,13 @@ namespace Clutch
             Thread a = addon; addon = null;
             if (a != null && a != Thread.CurrentThread) a.Join(1500);
             running = ""; runningPhrase = "";
+        }
+
+        static void Failed(string mode, string phrase, string message)
+        {
+            if (mode + phrase != failed) Log.Info("Voice clips", message);
+            failed = mode + phrase; retryAt = DateTime.Now.AddSeconds(30);
+            State = message;
         }
 
         static void Heard()
@@ -210,18 +241,23 @@ namespace Clutch
 
         static void StartBasic(string phrase, string why)
         {
+            SpeechRecognitionEngine e = null;
             try
             {
                 string err;
-                SpeechRecognitionEngine e = MakeBasic(phrase, out err);
-                if (e == null) { State = err; return; }
+                e = MakeBasic(phrase, out err);
+                if (e == null) { Failed("basic", phrase, err); return; }
                 e.SpeechRecognized += delegate (object s, SpeechRecognizedEventArgs a) { if (a.Result != null && a.Result.Confidence >= 0.6f) Heard(); };
                 e.SetInputToDefaultAudioDevice();
                 e.RecognizeAsync(RecognizeMode.Multiple);
-                basic = e; running = "basic"; runningPhrase = phrase;
+                basic = e; running = "basic"; runningPhrase = phrase; failed = "";
                 State = why ?? "Listening with Windows speech recognition.";
             }
-            catch (Exception ex) { State = "Voice clips couldn't start: " + ex.Message; Log.Info("Voice clips", ex.Message); }
+            catch (Exception ex)
+            {
+                if (e != null) try { e.Dispose(); } catch { }
+                Failed("basic", phrase, "Voice clips couldn't start: " + ex.Message);
+            }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool SetDllDirectory(string path);
@@ -309,10 +345,10 @@ namespace Clutch
                 r = new AddonRecognizer(phrase);
                 if (r.Missing.Length > 0)
                 {
-                    string missing = r.Missing; r.Dispose(); r = null; addonRun = false;
-                    string why = "The add-on doesn't know \"" + missing + "\", so it's using Windows speech instead. ";
+                    string missing = r.Missing; r.Dispose(); r = null;
+                    unknownWhy = "The add-on doesn't know \"" + missing + "\", so it's using Windows speech instead."; unknownPhrase = phrase;
                     MainForm m = main;
-                    if (m != null) m.BeginInvoke((MethodInvoker)delegate { if (running == "addon" && runningPhrase == phrase) { running = ""; StartBasic(phrase, why); } });
+                    if (m != null) m.BeginInvoke((MethodInvoker)delegate { Sync(m); });
                     return;
                 }
                 WaveFormat f = new WaveFormat(); f.Tag = 1; f.Channels = 1; f.Rate = 16000; f.Bits = 16; f.Align = 2; f.Bytes = 32000;
@@ -326,7 +362,7 @@ namespace Clutch
                     waveInPrepareHeader(wave, hdrs[i], Hdr); waveInAddBuffer(wave, hdrs[i], Hdr);
                 }
                 waveInStart(wave);
-                State = "Listening with the voice add-on.";
+                State = "Listening with the voice add-on."; failed = "";
                 byte[] buf = new byte[Size]; int next = 0;
                 while (addonRun)
                 {
@@ -339,7 +375,11 @@ namespace Clutch
                     next = (next + 1) % Count;
                 }
             }
-            catch (Exception ex) { State = "Voice clips couldn't start: " + ex.Message; Log.Info("Voice add-on", ex.Message); }
+            catch (Exception ex)
+            {
+                Failed("addon", phrase, "Voice clips couldn't start: " + ex.Message);
+                if (Thread.CurrentThread == addon) running = "";
+            }
             finally
             {
                 if (wave != IntPtr.Zero) { waveInReset(wave); for (int i = 0; i < Count; i++) if (hdrs[i] != IntPtr.Zero) waveInUnprepareHeader(wave, hdrs[i], Hdr); waveInClose(wave); }
